@@ -67,6 +67,10 @@
       font-size: 22px; font-weight: 600; margin-bottom: 24px;
       line-height: 1.5; word-break: break-word;
     }
+    /* 「单词 · 英译中 · 复习」只听音：正面不露单词和音标，放一句不含答案的提示 */
+    .study-prompt.hint {
+      font-size: 16px; font-weight: 500; color: var(--text-light); letter-spacing: .2px;
+    }
     .study-answer {
       font-size: 20px; color: var(--text-light); margin-bottom: 24px;
       min-height: 60px; display: flex; align-items: center; justify-content: center;
@@ -2164,6 +2168,11 @@ this.beginSession(type, dir, true, queue);
 this.closeModal();
 }
 
+    // 「单词 · 英译中 · 复习」只听音：正面不露单词、不露音标，改为自动念 3 遍（中间留白）
+    silentWordReview(task) {
+      return this.studyType === 'word' && this.studyIsNew === false && !!task && task.dir === 'en2zh';
+    }
+
 renderStudyCard() {
 // Switching cards stops any ongoing auto-pronunciation
 this.stopSpeak();
@@ -2219,7 +2228,15 @@ const item = task.it;
       }
 
       const promptEl = document.getElementById('study-prompt');
-      promptEl.textContent = prompt;
+      // 只听音模块：正面只说「听发音，回忆中文意思」，不给单词也不给音标
+      const silent = this.silentWordReview(task);
+      if (silent) {
+        promptEl.textContent = '🔊 听发音，回忆中文意思';
+        promptEl.classList.add('hint');
+      } else {
+        promptEl.textContent = prompt;
+        promptEl.classList.remove('hint');
+      }
       // 语法正文要按行排版，不能再用 textContent（换行会被折叠成一坨）
       const answerEl = document.getElementById('study-answer');
       if (this.studyType === 'grammar') {
@@ -2246,12 +2263,14 @@ const item = task.it;
 
       // Show user-provided phonetic only when English is the prompt
       if (phoneticEl) {
-        phoneticEl.textContent = ((isSentence || isWord) && dir === 'en2zh' && item.phonetic) ? item.phonetic : '';
+        phoneticEl.textContent = ((isSentence || isWord) && dir === 'en2zh' && item.phonetic && !silent) ? item.phonetic : '';
       }
 
       // Auto-pronounce: English is the prompt (en2zh) — sentences 1x, words 3x
+      // 只听音模块的 3 遍之间停一下，否则短词连成一片，听不出是三遍
       if (englishText) {
-        this.speak(englishText, isSentence ? 1 : 3);
+        if (silent) this.speak(englishText, 3, 400);
+        else this.speak(englishText, isSentence ? 1 : 3);
       }
     }
 
@@ -2390,13 +2409,15 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
     this.speak('This is your English voice. Invoice, contract, profit.', 1);
   }
 
-speak(text, times) {
+speak(text, times, gap) {
 const synth = window.speechSynthesis;
 if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return this.toast('当前浏览器不支持发音');
 if (!text) return;
 const want = this.settings.voiceLang || 'en-US';
 const rate = parseFloat(this.settings.voiceRate) || 1;
 const n = Math.max(1, times || 1);
+// gap > 0 时改成串行：每遍之间停 gap 毫秒（短单词连读会听不出是三遍）
+const pause = Math.max(0, parseInt(gap, 10) || 0);
 // 每次发音带一个序号：后发起的请求作废前一个，避免切卡瞬间两个队列叠着念
 this._speakToken = (this._speakToken || 0) + 1;
 const token = this._speakToken;
@@ -2419,7 +2440,7 @@ synth.cancel();
 setTimeout(() => {
 if (this._speakToken !== token) return;
 let alive = 0;
-for (let i = 0; i < n; i++) {
+const utter = () => {
 const u = new SpeechSynthesisUtterance(text);
 u.lang = voice ? voice.lang : want;
 if (voice) u.voice = voice;
@@ -2427,9 +2448,33 @@ u.rate = rate;
 // 浏览器会把「没有可用语音」的请求静默丢掉：既不报错也不出声。
 // 记一下它到底有没有真的开始，好给用户一个能看懂的反馈，而不是点了没反应。
 u.onstart = () => { alive++; };
+return u;
+};
+if (pause) {
+// 一遍念完再等 pause 毫秒念下一遍；onend 不触发时用超时兜底推进
+const once = (i) => {
+if (this._speakToken !== token || i >= n) return;
+let moved = false;
+const next = () => {
+if (moved) return;
+moved = true;
+if (this._speakToken !== token) return;
+setTimeout(() => once(i + 1), pause);
+};
+const u = utter();
+u.onend = () => { alive++; next(); };
+u.onerror = () => { alive++; next(); };
+synth.speak(u);
+setTimeout(next, Math.max(1500, text.length * 260) + 800);
+};
+once(0);
+} else {
+for (let i = 0; i < n; i++) {
+const u = utter();
 u.onend = () => { alive++; };
 u.onerror = () => { alive++; };
 synth.speak(u);
+}
 }
 setTimeout(() => {
 if (this._speakToken !== token || alive) return;
@@ -2455,6 +2500,14 @@ try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {
       // When Chinese was the prompt, show phonetic + audio under the revealed English answer
       const task = this.studyQueue[this.studyIndex];
       const item = task && task.it;
+      // 只听音模块：一点显示答案就停掉剩下的遍数，并把单词、音标露出来（和以前能看到的保持一致）
+      if (this.silentWordReview(task)) {
+        this.stopSpeak();
+        const pe = document.getElementById('study-prompt');
+        if (pe) { pe.textContent = (item && item.word) || ''; pe.classList.remove('hint'); }
+        const phe = document.getElementById('study-phonetic');
+        if (phe) phe.textContent = (item && item.phonetic) || '';
+      }
       const extra = document.getElementById('study-answer-extra');
       const english = task && item && (item.word || item.english || '');
       if (task && task.dir === 'zh2en' && english) {
