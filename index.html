@@ -588,7 +588,7 @@ audioIndex: 'em_audio_index'    // audio/index.json 的本地缓存
 };
 
 // 改动预算/复习规则时记得改这个号，避免旧会话里的旧预算继续生效
-const APP_BUILD = '2026-12-05.6';
+const APP_BUILD = '2026-12-05.7';
 
 const DEFAULT_SETTINGS = {
   sentenceLimit: 20,
@@ -2673,7 +2673,10 @@ this._audioIndex = new Set(list);
 try { localStorage.setItem(STORAGE_KEYS.audioIndex, JSON.stringify({ v: v, list: list })); } catch (e) {}
 };
 try {
-fetch('audio/index.json', { cache: 'no-cache' })
+// 带小时级时间戳：GitHub Pages 的 CDN 会把同一个 URL 缓存很久，不换 URL 拿不到新索引
+const d = new Date();
+const stamp = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate() + '-' + d.getHours();
+fetch('audio/index.json?d=' + stamp, { cache: 'no-cache' })
 .then(r => (r && r.ok ? r.json() : null))
 .then(o => { if (o && Array.isArray(o.list)) finish(o.list, o.v); })
 .catch(() => {});
@@ -2814,7 +2817,7 @@ if (!box) return;
 const list = this.missingAudioList();
 if (!list.length) { box.innerHTML = ''; return; }
 box.innerHTML = '<span style="color:#c0392b;">有 ' + list.length + ' 条内容还没有离线音频</span>'
-+ '（单词会自动用词典音频顶上；句子在 iPhone 上会没声音）。'
++ '（单词会自动用词典音频顶上；句子在 iPhone 上会没声音。每天会自动补齐，想马上补就点复制）'
 + '<div style="margin-top:6px;"><button class="audio-btn" onclick="app.copyMissingAudio()">📋 复制清单</button>'
 + '<button class="audio-btn" style="margin-left:8px;" onclick="app.clearMissingAudio()">清空</button></div>';
 }
