@@ -2489,7 +2489,8 @@ box.innerHTML = '设置：' + (want === 'en-gb' ? '英式' : '美式') + '（' +
 + (picked && pickedLang !== want ? ' <span style="color:#c0392b;">口音与设置不一致</span>' : '')
 + '<div style="margin-top:6px;">已装英语语音：' + detail + '</div>'
 + '<div style="margin-top:6px;"><button class="audio-btn" onclick="app.tryVoice()">🔊 试听一句</button>'
-+ '<button class="audio-btn" style="margin-left:8px;" onclick="app.speechSelfTest()">🔬 发音自检</button></div>';
++ '<button class="audio-btn" style="margin-left:8px;" onclick="app.speechSelfTest()">🔬 发音自检</button>'
++ '<button class="audio-btn" style="margin-left:8px;" onclick="app.beepNow()">🔔 提示音</button></div>';
 } else {
 box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英语语音，发音只能用中文语音代读。</span> '
 + '装法（Windows）：设置 → 时间和语言 → 语言 → 添加 English (United States) → 勾选「语音」→ 装完刷新本页。'
@@ -2540,33 +2541,58 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
     push(await trial('B 只设 lang 不带 voice', u => { u.lang = want; }));
     push(await trial('C 先 resume 再念', u => { u.lang = want; try { synth.resume(); } catch (e) {} }));
     push('D 提示音（不走语音，走 audio）：' + (await this.beepTest()));
+    push('（D 在手势过期后常被拦，不算数；听到没听到请用上面的「🔔 提示音」按钮单独试）');
   }
 
-  // 播一段 0.4 秒的哔声（不走 Web Speech）：用来分辨「声音出不来」是语音路由问题还是整个页面没声音
+  // 一段 0.4 秒的哔声，缓存成一个 audio 元素复用
+  buildBeep() {
+    if (this._beepAudio !== undefined) return this._beepAudio;
+    try {
+      const rate = 22050, n = Math.round(rate * 0.4);
+      const buf = new ArrayBuffer(44 + n * 2);
+      const v = new DataView(buf);
+      const w = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+      w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+      v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      w(36, 'data'); v.setUint32(40, n * 2, true);
+      for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * 660 * i / rate) * 12000), true);
+      const a = document.createElement('audio');
+      if (typeof a.setAttribute === 'function') a.setAttribute('playsinline', '');
+      a.volume = 1;
+      a.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+      this._beepAudio = a;
+    } catch (e) { this._beepAudio = null; }
+    return this._beepAudio;
+  }
+
+  // 独立「提示音」按钮：必须在点击的同一个调用栈里 play（不能包 await/定时器）
+  beepNow() {
+    const out = document.getElementById('speech-test');
+    const write = m => { if (out) out.innerHTML = this.escHtml(m); };
+    const a = this.buildBeep();
+    if (!a) return write('提示音生成失败（这台浏览器不支持 Blob/URL）');
+    try { a.currentTime = 0; } catch (e) {}
+    const p = a.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => write('提示音正在播放（0.4 秒哔声）→ 听到了吗？')).catch(e => write('播放被拦：' + ((e && e.name) || '错误')));
+    } else write('已调用播放');
+  }
+
+  // 仅供参考：自检里顺带试一次（此时手势早已过期，被拦是正常的）
   beepTest() {
     return new Promise(resolve => {
-      try {
-        const rate = 22050, n = Math.round(rate * 0.4);
-        const buf = new ArrayBuffer(44 + n * 2);
-        const v = new DataView(buf);
-        const w = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
-        w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
-        v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-        v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
-        v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-        w(36, 'data'); v.setUint32(40, n * 2, true);
-        for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * 660 * i / rate) * 12000), true);
-        const a = document.createElement('audio');
-        a.volume = 1;
-        a.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
-        let done = false;
-        const fin = m => { if (done) return; done = true; resolve(m); };
-        a.onplaying = () => fin('正在播放 → 听到喀声了吗');
-        a.onerror = () => fin('audio 报错 → 页面音频本身就不行');
-        const p = a.play();
-        if (p && typeof p.catch === 'function') p.catch(e => fin('被拦：' + ((e && e.name) || '错误')));
-        setTimeout(() => fin('已发起但 2 秒没进入播放'), 2000);
-      } catch (e) { resolve('生成失败：' + (e && e.message)); }
+      const a = this.buildBeep();
+      if (!a) { resolve('生成失败'); return; }
+      let done = false;
+      const fin = m => { if (done) return; done = true; resolve(m); };
+      a.onplaying = () => fin('正在播放');
+      a.onerror = () => fin('audio 报错');
+      try { a.currentTime = 0; } catch (e) {}
+      const p = a.play();
+      if (p && typeof p.catch === 'function') p.catch(e => fin('被拦：' + ((e && e.name) || '错误')));
+      setTimeout(() => fin('已发起但 2 秒没进入播放'), 2000);
     });
   }
 
