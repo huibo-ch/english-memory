@@ -2377,15 +2377,24 @@ return synth.getVoices() || [];
 } catch (e) { return []; }
 }
 
+// 统一口音写法：en_GB / en-GB / EN-gb → en-gb；也接受直接传字符串
+normVoiceLang(v) {
+return String(v && v.lang !== undefined ? v.lang : v || '').toLowerCase().replace('_', '-');
+}
+
 // 按口音挑语音：先精确匹配（en-US），再同语种（en-*），最后只写语种的情况
 pickVoice(voices, lang) {
-const want = String(lang || 'en-US').toLowerCase().replace('_', '-');
+const want = this.normVoiceLang(lang || 'en-US');
 const base = want.split('-')[0];
-const norm = v => String((v && v.lang) || '').toLowerCase().replace('_', '-');
-return voices.find(v => norm(v) === want)
-|| voices.find(v => norm(v).indexOf(base + '-') === 0)
-|| voices.find(v => norm(v) === base)
+const norm = v => this.normVoiceLang(v);
+// 已下载到本机的语音优先：iOS 上没下载的「在线语音」会被系统静静忽略，
+// 改用系统默认语种发声（通常就是美音），看起来就像「设了英音却听到美音」
+const usable = (voices || []).filter(v => v && v.localService !== false);
+const pick = list => list.find(v => norm(v) === want)
+|| list.find(v => norm(v).indexOf(base + '-') === 0)
+|| list.find(v => norm(v) === base)
 || null;
+return pick(usable) || pick(voices || []);
 }
 
 // 设置页显示：这台机器到底装了哪些英语语音
@@ -2396,7 +2405,18 @@ const voices = this.availableVoices();
 if (!voices.length) { box.innerHTML = ''; return; }
 const en = voices.filter(v => /^en/i.test(v.lang || ''));
 if (en.length) {
-box.innerHTML = '已装英语语音：' + en.map(v => this.escHtml(v.name || v.lang)).join('、')
+// 把「设置的口音」和「真正会用的语音」都写出来：排查「选了英音却听到美音」时一眼能看清
+const want = this.normVoiceLang(this.settings.voiceLang || 'en-US');
+const picked = this.pickVoice(voices, want);
+const pickedLang = picked ? this.normVoiceLang(picked) : '';
+const detail = en.map(v => {
+const l = this.normVoiceLang(v);
+return this.escHtml(v.name || l) + '（' + this.escHtml(l) + (v.localService === false ? ' · 未下载' : '') + '）';
+}).join('、');
+box.innerHTML = '设置：' + (want === 'en-gb' ? '英式' : '美式') + '（' + want + '）　实际使用：'
++ (picked ? this.escHtml(picked.name || pickedLang) + '（' + this.escHtml(pickedLang) + '）' : '未知')
++ (picked && pickedLang !== want ? ' <span style="color:#c0392b;">口音与设置不一致</span>' : '')
++ '<div style="margin-top:6px;">已装英语语音：' + detail + '</div>'
 + '<div style="margin-top:6px;"><button class="audio-btn" onclick="app.tryVoice()">🔊 试听一句</button></div>';
 } else {
 box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英语语音，发音只能用中文语音代读。</span> '
@@ -2434,6 +2454,14 @@ if (!this._voiceNoticeShown) {
 this._voiceNoticeShown = true;
 this.toast('系统没有英语语音，先用「' + (voice.name || voice.lang) + '」代读；可在 Windows 设置里装英语语音');
 }
+}
+// 命中的语音口音和设置不一致（如设了英式但本机只有美式/英式包没下全）：明确提示一次
+const gotLang = voice ? this.normVoiceLang(voice) : '';
+const wantLang = this.normVoiceLang(want);
+this._lastVoice = voice ? { name: voice.name || '', lang: gotLang, want: wantLang } : null;
+if (voice && gotLang && gotLang !== wantLang && !this._accentNoticeShown) {
+this._accentNoticeShown = true;
+this.toast('本机没有「' + (wantLang === 'en-gb' ? '英式' : '美式') + '」语音，暂用「' + (voice.name || gotLang) + '」（' + gotLang + '）代读');
 }
 synth.cancel();
 // Chrome 里 cancel() 之后立刻 speak() 会被丢掉，必须隔一拍
