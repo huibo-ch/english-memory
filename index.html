@@ -2746,8 +2746,6 @@ const rate = parseFloat(this.settings.voiceRate) || 1;
 this._speakToken = (this._speakToken || 0) + 1;
 const token = this._speakToken;
 try { a.pause(); } catch (e) {}
-// 语速设置对音频同样生效（变速不变调）
-try { a.playbackRate = rate; } catch (e) {}
 let played = 0;
 const replay = () => {
 if (this._speakToken !== token) return;
@@ -2771,6 +2769,7 @@ if (this._speakToken !== token) return;
 try { a.currentTime = 0; } catch (e) {}
 a.__url = url;
 a.src = url;
+try { a.playbackRate = rate; } catch (e) {}
 replay();
 }, 40);
 return;
@@ -2782,6 +2781,7 @@ const dict = 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(Str
 + '&type=' + (this.audioAccent() === 'gb' ? 1 : 2);
 a.__url = dict;
 a.src = dict;
+try { a.playbackRate = rate; } catch (e) {}
 replay();
 return;
 }
@@ -2791,6 +2791,8 @@ a.__retried = false;
 a.__dictTried = false;
 if (a.__url !== url) { a.__url = url; a.src = url; }
 else { try { a.currentTime = 0; } catch (e) {} }
+// 语速设置对音频同样生效（变速不变调）；换 src 会把 playbackRate 重置回 1，所以放在后面设
+try { a.defaultPlaybackRate = rate; a.playbackRate = rate; } catch (e) {}
 replay();
 return true;
 } catch (e) { return false; }
