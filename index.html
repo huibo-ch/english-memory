@@ -825,6 +825,11 @@ synth.addEventListener('voiceschanged', () => this.renderVoiceInfo());
 }
 }
 } catch (e) {}
+// iOS/Safari 只允许「落在用户手势同一个调用栈里」的 speak() 真的发声，
+// 其余一律静默丢弃。所以首次触摸/点击时先静音地说一个字，把语音会话解开。
+['touchstart', 'touchend', 'click', 'keydown'].forEach(ev => {
+try { document.addEventListener(ev, () => this.unlockSpeech(), { passive: true, once: true }); } catch (e) {}
+});
 }
 
 checkDateRoll() {
@@ -2368,6 +2373,33 @@ this.toast('已删除并同步云端');
         .replace(/[\r\n]+/g, ' ');
     }
 
+// 判断是不是 iOS / iPadOS（iPadOS 13+ 会把 UA 伪装成 Mac，靠触摸点数认出来）
+isIOS() {
+try {
+const ua = String((navigator && navigator.userAgent) || '');
+if (/iP(hone|ad|od)/.test(ua)) return true;
+return (navigator.platform === 'MacIntel' || /Macintosh/.test(ua)) && (navigator.maxTouchPoints || 0) > 1;
+} catch (e) { return false; }
+}
+
+// 用手指势里的一次静音发音把语音引擎「解锁」：iOS 上不做这一步，
+// 非手势触发的发音（自动念、定时重试）会全部被系统静默丢弃
+unlockSpeech() {
+if (this._speechUnlocked) return;
+this._speechUnlocked = true;
+try {
+const synth = window.speechSynthesis;
+if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
+const u = new SpeechSynthesisUtterance(' ');
+u.volume = 0;
+u.lang = this.settings.voiceLang || 'en-US';
+const v = this.pickVoice(this.availableVoices(), u.lang);
+if (v) u.voice = v;
+if (typeof synth.resume === 'function') synth.resume();
+synth.speak(u);
+} catch (e) {}
+}
+
 // 当前可用的语音列表；Chrome 刚打开页面时常常是空的，靠 voiceschanged 预热
 availableVoices() {
 try {
@@ -2438,6 +2470,8 @@ const rate = parseFloat(this.settings.voiceRate) || 1;
 const n = Math.max(1, times || 1);
 // gap > 0 时改成串行：每遍之间停 gap 毫秒（短单词连读会听不出是三遍）
 const pause = Math.max(0, parseInt(gap, 10) || 0);
+// iOS 上必须在用户手势的同一个调用栈里 speak（见下面 start 处的注释）
+const ios = this.isIOS();
 // 每次发音带一个序号：后发起的请求作废前一个，避免切卡瞬间两个队列叠着念
 this._speakToken = (this._speakToken || 0) + 1;
 const token = this._speakToken;
@@ -2445,7 +2479,8 @@ const play = (attempt) => {
 if (this._speakToken !== token) return;
 const voices = this.availableVoices();
 // 语音列表还没加载出来（Chrome 首次常见）：等一拍再试，别白白静音
-if (!voices.length && attempt < 2) { setTimeout(() => play(attempt + 1), 250); return; }
+// iOS 例外：等一拍就脱离了用户手势，系统会静默丢弃，宁可直接用 lang 兜底念出来
+if (!ios && !voices.length && attempt < 2) { setTimeout(() => play(attempt + 1), 250); return; }
 let voice = this.pickVoice(voices, want);
 if (!voice && voices.length) {
 // 系统里没装英语语音：用现有语音代读，至少能听见，并提示一次去哪装
@@ -2464,8 +2499,7 @@ this._accentNoticeShown = true;
 this.toast('本机没有「' + (wantLang === 'en-gb' ? '英式' : '美式') + '」语音，暂用「' + (voice.name || gotLang) + '」（' + gotLang + '）代读');
 }
 synth.cancel();
-// Chrome 里 cancel() 之后立刻 speak() 会被丢掉，必须隔一拍
-setTimeout(() => {
+const start = () => {
 if (this._speakToken !== token) return;
 let alive = 0;
 const utter = () => {
@@ -2510,7 +2544,10 @@ if (this._silentWarnShown) return;
 this._silentWarnShown = true;
 this.toast('系统没发出声音：可能没有可用语音，去「设置 → 时间和语言 → 语言」里装英语语音后刷新本页');
 }, 1200);
-}, 60);
+};
+// Chrome 里 cancel() 之后立刻 speak() 会被丢掉，必须隔一拍；
+// iOS 反过来：只有落在用户手势同一个调用栈里的 speak() 才出声，隔一拍就静音
+if (ios) start(); else setTimeout(start, 60);
 };
 play(0);
 }
