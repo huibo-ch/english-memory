@@ -2473,6 +2473,7 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
     const push = l => { lines.push(l); render(); };
     lines.length = 0;
     push('版本 ' + APP_BUILD + '　iOS：' + (this.isIOS() ? '是' : '否') + '　点完等 10 秒再截图');
+    push('UA：' + String((navigator && navigator.userAgent) || '').slice(0, 120));
     const synth = window.speechSynthesis;
     if (!synth) { push('✘ 这台浏览器没有 speechSynthesis，网页内无法发音'); return; }
     push('引擎：speaking=' + synth.speaking + ' pending=' + synth.pending + ' paused=' + synth.paused);
@@ -2489,7 +2490,7 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
       const u = new SpeechSynthesisUtterance('Hello, this is a voice test.');
       build(u);
       u.onstart = () => { startAt = Date.now() - t0; };
-      u.onend = () => finish('出声 ✔ ' + startAt + 'ms 开始 / ' + (Date.now() - t0) + 'ms 结束');
+      u.onend = () => finish((startAt >= 0 ? '出声 ✔ ' + startAt + 'ms 开始' : '只收到 onend，onstart 没触发') + ' / ' + (Date.now() - t0) + 'ms 结束');
       u.onerror = e => finish('报错 ✘ ' + String((e && e.error) || 'unknown'));
       try { synth.speak(u); } catch (e) { finish('speak 抛错 ✘ ' + (e && e.message)); return; }
       setTimeout(() => finish(startAt >= 0 ? '开始发声但 4 秒没结束（onstart ' + startAt + 'ms）' : '4 秒内没有任何事件 → 被系统静默丢弃'), 4000);
