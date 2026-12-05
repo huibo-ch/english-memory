@@ -587,7 +587,7 @@ missingAudio: 'em_audio_missing' // 找不到离线音频的内容（待补生�
 };
 
 // 改动预算/复习规则时记得改这个号，避免旧会话里的旧预算继续生效
-const APP_BUILD = '2026-12-05.4';
+const APP_BUILD = '2026-12-05.5';
 
 const DEFAULT_SETTINGS = {
   sentenceLimit: 20,
@@ -2796,20 +2796,10 @@ this._speakToken = (this._speakToken || 0) + 1;
 const token = this._speakToken;
 try { a.pause(); } catch (e) {}
 let played = 0;
-const replay = () => {
+const fail = () => {
 if (this._speakToken !== token) return;
-try {
-const p = a.play();
-if (p && typeof p.catch === 'function') p.catch(() => { if (this._speakToken === token) this.speakNative(text, Math.max(1, n - played), gap); });
-} catch (e) {}
-};
-a.onended = () => {
-if (this._speakToken !== token) return;
-played++;
-if (played < n) setTimeout(() => { if (this._speakToken === token) { try { a.currentTime = 0; } catch (e) {} replay(); } }, pause);
-};
-a.onerror = () => {
-if (this._speakToken !== token) return;
+// 没有 a.error 说明不是文件问题（比如 iOS 拦了自动播放），别误记成「缺音频」
+if (!a.error) { this.speakNative(text, Math.max(1, n - played), gap); return; }
 // 上一个音频的 error 事件常常迟一拍才到，先原地址重试一次，再判断是不是真的缺文件
 if (!a.__retried) {
 a.__retried = true;
@@ -2837,6 +2827,19 @@ return;
 }
 this.speakNative(text, Math.max(1, n - played), gap);
 };
+const replay = () => {
+if (this._speakToken !== token) return;
+try {
+const p = a.play();
+if (p && typeof p.catch === 'function') p.catch(fail);
+} catch (e) {}
+};
+a.onended = () => {
+if (this._speakToken !== token) return;
+played++;
+if (played < n) setTimeout(() => { if (this._speakToken === token) { try { a.currentTime = 0; } catch (e) {} replay(); } }, pause);
+};
+a.onerror = fail;
 a.__retried = false;
 a.__dictTried = false;
 if (a.__url !== url) { a.__url = url; a.src = url; }
