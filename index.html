@@ -71,6 +71,31 @@
     .study-prompt.hint {
       font-size: 16px; font-weight: 500; color: var(--text-light); letter-spacing: .2px;
     }
+    /* 正面一行：中文 + 右侧加图按钮 */
+    .study-prompt-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 24px; }
+    .study-prompt-row .study-prompt { flex: 0 1 auto; margin-bottom: 0; }
+    .img-add-btn {
+      flex: none; width: 34px; height: 34px; border-radius: 50%; border: 1.5px dashed var(--primary);
+      background: #fff; color: var(--primary); font-size: 15px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; padding: 0;
+    }
+    /* 卡片图片：1 张铺满、2~3 张并排；contain 保证不裁掉内容 */
+    .study-imgs { display: flex; gap: 8px; justify-content: center; align-items: flex-start; margin: -10px 0 18px; }
+    .study-imgs:empty { display: none; }
+    .study-imgs .thumb { position: relative; flex: 1 1 0; min-width: 0; }
+    .study-imgs .thumb img {
+      width: 100%; max-height: 150px; object-fit: contain; display: block;
+      border-radius: 10px; background: #f8f9fa; border: 1px solid var(--border);
+    }
+    .study-imgs .thumb .del {
+      position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; border-radius: 50%;
+      background: rgba(0,0,0,.55); color: #fff; border: none; font-size: 13px; line-height: 22px;
+      padding: 0; cursor: pointer;
+    }
+    /* 图片上传状态条 */
+    #img-queue-bar { display: none; font-size: 11px; color: var(--text-light); cursor: pointer; user-select: none; }
+    #img-queue-bar.on { display: inline-block; }
+    #img-queue-bar.bad { color: #e17055; }
     .study-answer {
       font-size: 20px; color: var(--text-light); margin-bottom: 24px;
       min-height: 60px; display: flex; align-items: center; justify-content: center;
@@ -330,6 +355,12 @@ revenue | ˈrevənjuː | 收入；营收
 <div style="font-size:12px;color:var(--text-light);margin-top:8px;">所有句子/单词/语法的背诵记录归零（两个方向的进度、复习计划、今日统计），导入的内容和账号设置保留，清空后自动同步到云端</div>
 </div>
 <div class="card">
+<div class="card-title">单词图片</div>
+<div class="upload-hint" style="margin-bottom:12px;">在「单词 · 中译英」卡片里点中文右侧的 🖼 直接从相册选图。图片会压缩到长边 512px（约 15~25KB），同时留一份在本机，断网也能看；每个单词最多 3 张。</div>
+<button class="btn btn-outline btn-block" onclick="app.preloadImages()">⬇️ 下载全部图片到本机（离线可看）</button>
+<div id="img-preload-status" style="font-size:12px;color:var(--text-light);margin-top:8px;text-align:center;"></div>
+</div>
+<div class="card">
 <div class="card-title">每日上限 · 单词</div>
       <div class="setting-row">
         <div>
@@ -337,13 +368,6 @@ revenue | ˈrevənjuː | 收入；营收
           <div class="setting-desc">中译英新学通道每天最多几个单词</div>
         </div>
         <input type="number" id="setting-new-word-zh" min="1" max="200" value="20" onchange="app.saveSettings()">
-      </div>
-      <div class="setting-row">
-        <div>
-          <div class="setting-label">新增 · 英译中</div>
-          <div class="setting-desc">英译中新学通道每天最多几个单词（取自中译英已背池）</div>
-        </div>
-        <input type="number" id="setting-new-word-en" min="1" max="200" value="20" onchange="app.saveSettings()">
       </div>
       <div class="setting-row">
         <div>
@@ -368,13 +392,6 @@ revenue | ˈrevənjuː | 收入；营收
           <div class="setting-desc">中译英新学通道每天最多几条句子</div>
         </div>
         <input type="number" id="setting-new-sentence-zh" min="1" max="200" value="20" onchange="app.saveSettings()">
-      </div>
-      <div class="setting-row">
-        <div>
-          <div class="setting-label">新增 · 英译中</div>
-          <div class="setting-desc">英译中新学通道每天最多几条句子（取自中译英已背池）</div>
-        </div>
-        <input type="number" id="setting-new-sentence-en" min="1" max="200" value="20" onchange="app.saveSettings()">
       </div>
       <div class="setting-row">
         <div>
@@ -506,6 +523,7 @@ revenue | ˈrevənjuː | 收入；营收
       <button class="btn btn-outline btn-block" onclick="app.exportData()">导出所有数据（备份）</button>
       <button class="btn btn-outline btn-block" onclick="document.getElementById('import-file').click()">导入数据（恢复）</button>
       <input type="file" id="import-file" style="display:none" accept=".json" onchange="app.importData(this)">
+      <input type="file" id="image-file" style="display:none" accept="image/*" onchange="app.onImagePicked(this)">
       <button class="btn btn-danger btn-block" onclick="app.resetData()" style="margin-top:12px;">重置所有数据</button>
     </div>
   </div>
@@ -523,12 +541,18 @@ revenue | ˈrevənjuː | 收入；营收
       <div style="margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <span id="study-requeue-badge" style="display:none;font-size:11px;color:#B8860B;background:#FFF7DC;border-radius:8px;padding:2px 10px;">🔁 今日重现</span>
         <span id="study-card-count" style="font-size:11px;color:var(--text-light);"></span>
+        <span id="img-queue-bar" onclick="app.uploadImagesNow(true)"></span>
       </div>
       <div class="study-area">
         <div id="study-audio-wrap"></div>
-        <div class="study-prompt" id="study-prompt"></div>
+        <div class="study-prompt-row">
+          <div class="study-prompt" id="study-prompt"></div>
+          <button id="study-img-add" class="img-add-btn" style="display:none;" onclick="app.pickImage()" title="加图片">🖼</button>
+        </div>
+        <div class="study-imgs" id="study-prompt-imgs"></div>
         <div class="phonetic-bar" id="study-phonetic">点击句子中的单词查看音标</div>
         <div class="study-answer hidden" id="study-answer" onclick="app.showAnswer()"></div>
+<div class="study-imgs" id="study-answer-imgs" style="display:none;"></div>
 <div id="study-answer-extra" style="text-align:center;"></div>
         <div id="study-actions-reveal">
           <button class="btn btn-primary btn-block" onclick="app.showAnswer()" style="margin-top:20px;">显示答案</button>
@@ -588,7 +612,7 @@ audioIndex: 'em_audio_index'    // audio/index.json 的本地缓存
 };
 
 // 改动预算/复习规则时记得改这个号，避免旧会话里的旧预算继续生效
-const APP_BUILD = '2026-12-05.8';
+const APP_BUILD = '2026-12-05.9';
 // 音频文件版本号：重新裁剪/重录音频时 +1，靠它绕开 CDN 旧缓存
 const AUDIO_VER = 2;
 
@@ -606,10 +630,11 @@ voiceMode: 'auto',   // auto：iOS 播音频文件（系统语音在 iOS 18 上�
   gistId: '',
   gistToken: '',
   autoSync: 'on',                 // 自动上传开关：on = 停手 5 分钟后自动传；off = 只手动点
-  // 10 个通道上限必须写全：resetData 用 Object.assign({}, DEFAULT_SETTINGS) 重建设置，
+  // 8 个通道上限必须写全：resetData 用 Object.assign({}, DEFAULT_SETTINGS) 重建设置，
   // 缺键会让设置页输入框变成 undefined、再保存时被兜底成默认值（= 偷偷改掉用户的上限）
-  newWordEn: 20, newWordZh: 20, revWordEn: 30, revWordZh: 30,
-  newSentenceEn: 20, newSentenceZh: 20, revSentenceEn: 30, revSentenceZh: 30,
+  // 「英译中·新增」通道已删除：中译英背过第一遍后，英译中次日直接进复习
+  newWordZh: 20, revWordEn: 30, revWordZh: 30,
+  newSentenceZh: 20, revSentenceEn: 30, revSentenceZh: 30,
   newGrammar: 10, revGrammar: 20
 };
 
@@ -625,6 +650,18 @@ const SYNC_FORMAT = 2;            // 2 = 压缩信封；1/无标记 = 旧明文
 const SYNC_FILE_LIMIT = 950000;   // Gist 单文件约 1MB，留点余量
 const LIST_FIRST = 20;            // 列表默认只画这么多条
 const LIST_MORE = 500;            // 点「再显示」一次加这么多条
+
+// ---------- 单词图片 ----------
+// 图片本体不进 Gist（Gist 单文件 1MB，一张图就顶不住）：文件放独立仓库，
+// 由 GitHub Pages 提供访问；词条上只留文件名。图片也存一份到 IndexedDB，断网可看。
+const IMG_REPO = 'huibo-ch/em-images';
+const IMG_BASE = 'https://huibo-ch.github.io/em-images/';
+const IMG_MAX = 3;                // 每个单词最多几张图
+const IMG_EDGE = 512;             // 压缩后长边像素（够看清，别占空间）
+const IMG_QUALITY = 0.55;         // WebP 质量；浏览器不支持 WebP 编码时退回 JPEG 0.65
+const IMG_FLUSH_DELAY = 300000;   // 兜底：5 分钟后上传
+const IMG_FLUSH_NOW = 5;          // 攒够 5 张立刻上传
+const IMG_FLUSH_MAX_DELAY = 1800000;  // 退避上限 30 分钟
 
 // ---------- 同步文件编解码 ----------
 // 存进 Gist 的内容 = JSON 序列化后再 gzip + base64，体积约为明文的 1/5~1/8。
@@ -807,11 +844,15 @@ CURRENT_TZ = this.settings.dayTimezone || 'Asia/Qatar';
       this.today = nowDate();
       this.ensureDaily();
       this.clampChannelTotals();
+      this.migrateEn2zhGate();
       this.initNav();
       this.applySettingsUI();
       this.refreshDashboard();
       this.renderSyncBadge();
       this.loadAudioIndex();
+      this.renderImageQueue();
+      // 上次没传完的图片，开机补传（不阻塞任何操作）
+      setTimeout(() => this.scheduleImageUpload(), 3000);
 
       // Check URL params for Gist credentials (for quick bookmark access)
       this.parseUrlParams();
@@ -828,9 +869,12 @@ if (this.settings.gistId && this.settings.gistToken) {
 // Re-check date when page becomes visible/focused again (handles overnight open tabs)
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) this.checkDateRoll();
-  else this.flushSync();   // 切走页面前把待同步的改动推上去（5 分钟定时器可能等不到了）
+  else {
+    this.flushSync();            // 切走页面前把待同步的改动推上去（5 分钟定时器可能等不到了）
+    this.uploadImagesNow(false); // 图片也试着传一把（iOS 可能暂停后台网络，失败有队列兜底）
+  }
 });
-window.addEventListener('pagehide', () => this.flushSync());
+window.addEventListener('pagehide', () => { this.flushSync(); this.uploadImagesNow(false); });
 window.addEventListener('focus', () => this.checkDateRoll());
 setInterval(() => this.checkDateRoll(), 60000);
 // 语音列表是异步加载的：先把 getVoices() 叫起来，加载完再刷新设置页提示
@@ -914,8 +958,9 @@ this.daily = { date: this.today, sentenceNew: 0, sentenceDone: 0, sentenceCorrec
     }
 
     // ----------------------------------------------------------------
-    // 频道模型：type × 方向 × 阶段，四个（语法两个）频道各自独立队列、独立上限、独立计数
-    // 频道 key 形如 word|zh2en|new / word|zh2en|rev / grammar|x|rev
+    // 频道模型：type × 方向 × 阶段，八个（语法两个）频道各自独立队列、独立上限、独立计数
+    // 频道 key 形如 word|zh2en|new / word|en2zh|rev / grammar|x|rev
+    // 「英译中·新增」已删除：一个词/句只从中译英·新增首次进入
     // ----------------------------------------------------------------
     channelKey(type, dir, isNew) {
       return type + '|' + (dir || 'x') + '|' + (isNew ? 'new' : 'rev');
@@ -959,7 +1004,7 @@ this.daily = { date: this.today, sentenceNew: 0, sentenceDone: 0, sentenceCorrec
     // 出现 X ≤ Y ≤ Z 不成立、且上限余量为负导致点了「开始」也进不去。这里统一把 total 压到上限内。
     clampChannelTotals() {
       const chans = [];
-      ['word', 'sentence'].forEach(t => ['en2zh', 'zh2en'].forEach(d => { chans.push([t, d, true], [t, d, false]); }));
+      ['word', 'sentence'].forEach(t => { chans.push([t, 'zh2en', true], [t, 'zh2en', false], [t, 'en2zh', false]); });
       chans.push(['grammar', null, true], ['grammar', null, false]);
       let changed = false;
       chans.forEach(c => {
@@ -973,7 +1018,7 @@ this.daily = { date: this.today, sentenceNew: 0, sentenceDone: 0, sentenceCorrec
       if (changed) save(STORAGE_KEYS.daily, this.daily);
     }
 
-    // Old limits (one new-item cap per module, one review cap per direction) → 10 channel caps
+    // Old limits (one new-item cap per module, one review cap per direction) → per-channel caps
     migrateChannelSettings() {
       const s = this.settings;
       const pick = (cur, ...alts) => {
@@ -984,9 +1029,7 @@ this.daily = { date: this.today, sentenceNew: 0, sentenceDone: 0, sentenceCorrec
       const wl = pick(null, s.wordLimit), sl = pick(null, s.sentenceLimit), gl = pick(null, s.grammarLimit);
       const rl = pick(null, s.reviewLimit), re = pick(null, s.reviewLimitEn, rl), rz = pick(null, s.reviewLimitZh, rl);
       const rg = pick(null, s.reviewLimitGrammar, rl);
-      s.newWordEn = pick(s.newWordEn, wl, 20);
       s.newWordZh = pick(s.newWordZh, wl, 20);
-      s.newSentenceEn = pick(s.newSentenceEn, sl, 20);
       s.newSentenceZh = pick(s.newSentenceZh, sl, 20);
       s.newGrammar = pick(s.newGrammar, gl, 10);
       s.revWordEn = pick(s.revWordEn, re, 30);
@@ -1023,11 +1066,9 @@ this.daily = { date: this.today, sentenceNew: 0, sentenceDone: 0, sentenceCorrec
 
     applySettingsUI() {
       const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
-      set('setting-new-word-en', this.settings.newWordEn);
       set('setting-new-word-zh', this.settings.newWordZh);
       set('setting-rev-word-en', this.settings.revWordEn);
       set('setting-rev-word-zh', this.settings.revWordZh);
-      set('setting-new-sentence-en', this.settings.newSentenceEn);
       set('setting-new-sentence-zh', this.settings.newSentenceZh);
       set('setting-rev-sentence-en', this.settings.revSentenceEn);
       set('setting-rev-sentence-zh', this.settings.revSentenceZh);
@@ -1047,9 +1088,9 @@ set('setting-voice-mode', this.settings.voiceMode === 'online' ? 'clip' : (this.
 
     saveSettings(silent) {
       const CAP_IDS = {
-        newWordEn: 'setting-new-word-en', newWordZh: 'setting-new-word-zh',
+        newWordZh: 'setting-new-word-zh',
         revWordEn: 'setting-rev-word-en', revWordZh: 'setting-rev-word-zh',
-        newSentenceEn: 'setting-new-sentence-en', newSentenceZh: 'setting-new-sentence-zh',
+        newSentenceZh: 'setting-new-sentence-zh',
         revSentenceEn: 'setting-rev-sentence-en', revSentenceZh: 'setting-rev-sentence-zh',
         newGrammar: 'setting-new-grammar', revGrammar: 'setting-rev-grammar'
       };
@@ -1291,7 +1332,7 @@ this.toast(msg);
       this.getItemsByType(type).forEach(it => {
         this.migrateSrs(it);
         const s = it.srs[dir];
-        if (s.seen && (!s.nextReview || s.nextReview <= today)) n++;
+        if (this.isDueState(s) && (!s.nextReview || s.nextReview <= today)) n++;
       });
       return n;
     }
@@ -1316,7 +1357,7 @@ this.toast(msg);
       this.getItemsByType(type).forEach(it => {
         this.migrateSrs(it);
         const s = it.srs[dir];
-        if (s.seen && (!s.nextReview || s.nextReview <= today)) candidates.push({ it: it, dir: dir });
+        if (this.isDueState(s) && (!s.nextReview || s.nextReview <= today)) candidates.push({ it: it, dir: dir });
       });
       candidates.sort((a, b) => cmp(a.it.srs[a.dir], b.it.srs[b.dir]));
       return candidates;
@@ -1344,6 +1385,7 @@ this.toast(msg);
       chans.push(['grammar', null]);
       chans.forEach(c => {
         const type = c[0], dir = c[1];
+        if (dir === 'en2zh' && !this.channelStat(type, dir, false).total) return;   // 英译中只有复习频道
         const key = this.channelKey(type, dir, false);
         const st = this.daily.ch && this.daily.ch[key];
         if (!st || !st.total) return;                        // 今天没开始过的通道不自动生成任务
@@ -1380,13 +1422,14 @@ this.toast(msg);
       return (isNew ? 'new' : 'rev') + (type === 'sentence' ? 'Sentence' : 'Word') + (dir === 'en2zh' ? 'En' : 'Zh');
     }
 
-    // Unlearned pool of one new-item channel
+    // Unlearned pool of the new-item channel. 只有中译英还有「新增」：
+    // 英译中不再有新学通道，中译英背过第一遍后由 grade() 把英译中置为「待激活」
     newPoolFor(type, dir) {
       const items = this.getItemsByType(type);
       if (type === 'grammar') return items.filter(it => !this.isItemLearned(it, 'grammar'));
+      if (dir === 'en2zh') return [];
       return items.filter(it => {
         this.migrateSrs(it);
-        if (dir === 'en2zh') return !this.dirStudied(it, 'en2zh') && this.dirStudied(it, 'zh2en');
         return !this.dirStudied(it, 'zh2en');
       });
     }
@@ -1397,16 +1440,18 @@ return type === 'sentence' ? this.sentences : type === 'word' ? this.words : thi
 
 // Fresh review state. `learned` marks items that already had progress in the old
 // algorithm; they restart the ladder at stage 1 and come due today.
+// armed = 已激活但还没真正背过（英译中专用：中译英背过之后、到期待背）
 freshState(learned) {
 return learned
-? { stage: 1, seen: true, gradedOn: null, nextReview: this.today }
-: { stage: 0, seen: false, gradedOn: null, nextReview: null };
+? { stage: 1, seen: true, armed: false, gradedOn: null, nextReview: this.today }
+: { stage: 0, seen: false, armed: false, gradedOn: null, nextReview: null };
 }
 
 // Normalize one direction state (legacy repetitions/interval -> stage/seen)
 normState(s, legacyLearned) {
 if (s && s.stage !== undefined) {
 if (s.seen === undefined) s.seen = true;
+if (s.armed === undefined) s.armed = false;
 if (s.gradedOn === undefined) s.gradedOn = null;
 return s;
 }
@@ -1448,6 +1493,7 @@ return it;
 settleReview(state, quality) {
 const today = this.today;
 state.seen = true;
+state.armed = false;   // 真正背过了，「待激活」标记作废
 if (quality === 1) {
 state.stage = 0;
 state.nextReview = addDays(today, 1);
@@ -1483,6 +1529,36 @@ this.migrateSrs(it);
 return !!it.srs[dir].seen;
 }
 
+// 今天该不该出现在复习队列：真背过的（seen）和已激活待背的（armed）都算
+isDueState(s) {
+return !!(s && (s.seen || s.armed));
+}
+
+// 「英译中·新增」频道删除后的老数据迁移：
+// 中译英已经背过、英译中却从没开场过的词/句，直接置为「待激活」且今天到期，
+// 否则它们永远进不了英译中复习队列。重复执行无副作用。
+migrateEn2zhGate() {
+const today = this.today;
+let changed = 0;
+[this.words, this.sentences].forEach(arr => {
+(arr || []).forEach(it => {
+this.migrateSrs(it);
+const zh = it.srs.zh2en, en = it.srs.en2zh;
+if (zh.seen && !en.seen && !en.armed) {
+  en.armed = true;
+  en.stage = 0;
+  en.nextReview = today;
+  changed++;
+}
+});
+});
+if (changed) {
+  save(STORAGE_KEYS.words, this.words);
+  save(STORAGE_KEYS.sentences, this.sentences);
+}
+return changed;
+}
+
 // Meta line for list rendering
 taskMeta(it, type) {
 if (type === 'grammar') {
@@ -1508,7 +1584,11 @@ return fmt(it.srs.en2zh, '英→中 ') + ' ｜ ' + fmt(it.srs.zh2en, '中→英 
         const box = document.getElementById('dash-rows-' + c.type);
         if (box) {
           let html = '';
-          c.dirs.forEach(dir => [true, false].forEach(isNew => { html += this.channelRowHtml(c.type, dir, isNew); }));
+          // 「英译中·新增」通道已删除，不再出那一行
+          c.dirs.forEach(dir => [true, false].forEach(isNew => {
+            if (isNew && dir === 'en2zh') return;
+            html += this.channelRowHtml(c.type, dir, isNew);
+          }));
           box.innerHTML = html;
         }
         const pool = document.getElementById('dash-' + c.type + '-pool');
@@ -2292,6 +2372,16 @@ const item = task.it;
         phoneticEl.textContent = ((isSentence || isWord) && dir === 'en2zh' && item.phonetic && !silent) ? item.phonetic : '';
       }
 
+      // 加图入口：只在「单词 · 中译英」（新增/复习）出现；满 3 张变成灰框（点了会提示先删）
+      const imgAdd = document.getElementById('study-img-add');
+      if (imgAdd) {
+        const showAdd = isWord && dir === 'zh2en';
+        imgAdd.style.display = showAdd ? 'flex' : 'none';
+        imgAdd.classList.toggle('off', ((item.imgs || []).length) >= IMG_MAX);
+      }
+      // 图片跟着中文走：中译英在正面，英译中复习在背面
+      this.renderCardImages(item, dir, this.studyIsNew);
+
       // Auto-pronounce: English is the prompt (en2zh) — sentences 1x, words 3x
       // 只听音模块的 3 遍之间停一下，否则短词连成一片，听不出是三遍
       if (englishText) {
@@ -3021,6 +3111,8 @@ if (a && typeof a.pause === 'function') { a.onended = null; a.onerror = null; a.
 
     showAnswer() {
       document.getElementById('study-answer').classList.remove('hidden');
+      const ansImgs = document.getElementById('study-answer-imgs');
+      if (ansImgs && ansImgs.children && ansImgs.children.length) ansImgs.style.display = 'flex';
       document.getElementById('study-actions-reveal').style.display = 'none';
       document.getElementById('study-actions-grade').style.display = 'block';
       // When Chinese was the prompt, show phonetic + audio under the revealed English answer
@@ -3061,6 +3153,17 @@ if (a && typeof a.pause === 'function') { a.onended = null; a.onerror = null; a.
 
       // Review settlement (ladder 1/2/4/7/15/30/60/120 days)
       this.settleReview(state, quality);
+
+      // 中译英背过第一遍（不管认识还是忘记）→ 英译中通道次日才允许出现。
+      // 「英译中·新增」频道已删除，靠这个 armed 标记把词推入英译中复习。
+      if (task.dir === 'zh2en' && item.srs && item.srs.en2zh) {
+        const en = item.srs.en2zh;
+        if (!en.seen && !en.armed) {
+          en.armed = true;
+          en.stage = 0;
+          en.nextReview = addDays(this.today, 1);
+        }
+      }
 
       // 每次评分按刚点的档位重新起算「还要再背几次」（都不含点下去这一下）：
       // 认识 1 次、忘记 9 次，也就是当天共刷 2 / 10 次。
@@ -3337,6 +3440,421 @@ if (data.words) { this.words = data.words; save(STORAGE_KEYS.words, this.words);
       this.renderWordList();
       this.renderGrammarList();
       this.toast('数据已重置');
+    }
+
+    // ----------------------------------------------------------------
+    // 单词图片
+    // 流程：选图 → 本机压缩（长边 512）→ 存 IndexedDB（立刻能看、离线能看）
+    //      → 后台合并成一次 commit 传到 em-images 仓库（跨设备）
+    // 词条上只存文件名数组 imgs: ['w/<词id>-<hash>.webp']，最多 3 张
+    // ----------------------------------------------------------------
+    imgUrl(f) {
+      return IMG_BASE + f;
+    }
+
+    imgDb() {
+      if (this._imgDbPromise) return this._imgDbPromise;
+      this._imgDbPromise = new Promise((resolve, reject) => {
+        try {
+          const req = indexedDB.open('em-imgs', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'f' });
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error('图片库打不开'));
+        } catch (e) { reject(e); }
+      });
+      return this._imgDbPromise;
+    }
+
+    async imgGet(f) {
+      try {
+        const db = await this.imgDb();
+        return await new Promise((resolve, reject) => {
+          const rq = db.transaction('files', 'readonly').objectStore('files').get(f);
+          rq.onsuccess = () => resolve(rq.result || null);
+          rq.onerror = () => reject(rq.error);
+        });
+      } catch (e) { return null; }
+    }
+
+    async imgAll() {
+      try {
+        const db = await this.imgDb();
+        return await new Promise((resolve, reject) => {
+          const rq = db.transaction('files', 'readonly').objectStore('files').getAll();
+          rq.onsuccess = () => resolve(rq.result || []);
+          rq.onerror = () => reject(rq.error);
+        });
+      } catch (e) { return []; }
+    }
+
+    async imgPut(rec) {
+      try {
+        const db = await this.imgDb();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction('files', 'readwrite');
+          tx.objectStore('files').put(rec);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) { return false; }
+    }
+
+    async imgDel(f) {
+      try {
+        const db = await this.imgDb();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction('files', 'readwrite');
+          tx.objectStore('files').delete(f);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) { return false; }
+    }
+
+    // 用 <img> 解码再画到 canvas：iPhone 的 HEIC 只有 Safari 自己认得，
+    // createImageBitmap 多数情况解不了。串行调用（一次一张），避免 iOS 的 canvas 内存爆掉。
+    compressImage(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          let cv = null;
+          try {
+            const nw = img.naturalWidth || img.width;
+            const nh = img.naturalHeight || img.height;
+            if (!nw || !nh) throw new Error('这张图解不出尺寸');
+            const scale = Math.min(1, IMG_EDGE / Math.max(nw, nh));
+            const w = Math.max(1, Math.round(nw * scale));
+            const h = Math.max(1, Math.round(nh * scale));
+            cv = document.createElement('canvas');
+            cv.width = w; cv.height = h;
+            const ctx = cv.getContext('2d');
+            ctx.fillStyle = '#fff';           // 透明 PNG 转 JPEG 时别变成黑底
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const done = blob => {
+              URL.revokeObjectURL(url);
+              try { cv.width = 0; cv.height = 0; } catch (e) {}   // 尽快释放画布内存
+              if (!blob) return reject(new Error('压缩失败'));
+              resolve(blob);
+            };
+            cv.toBlob(b => {
+              if (b && b.type === 'image/webp') return done(b);
+              cv.toBlob(b2 => done(b2 || b), 'image/jpeg', 0.65);
+            }, 'image/webp', IMG_QUALITY);
+          } catch (e) {
+            URL.revokeObjectURL(url);
+            reject(e);
+          }
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('这张图打不开（可能是 HEIC 或已损坏）')); };
+        img.src = url;
+      });
+    }
+
+    // 文件名带内容指纹：换图就是新地址，不会被 CDN 缓存住
+    async imageFileName(item, blob) {
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      let h = 0x811c9dc5;
+      for (let i = 0; i < buf.length; i++) {
+        h ^= buf[i];
+        h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
+      }
+      const hash = h.toString(16).padStart(8, '0').slice(0, 6);
+      const idPart = String(item.id || '').replace(/[^0-9a-zA-Z]/g, '').slice(0, 8) || hash;
+      const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+      return 'w/' + idPart + '-' + hash + '.' + ext;
+    }
+
+    pickImage() {
+      const task = this.studyQueue[this.studyIndex];
+      const item = task && task.it;
+      if (!item) return;
+      if (((item.imgs || []).length) >= IMG_MAX) return this.toast('每个词最多 ' + IMG_MAX + ' 张，先删一张再加');
+      const el = document.getElementById('image-file');
+      if (el) el.click();
+    }
+
+    async onImagePicked(input) {
+      const files = Array.from(input.files || []);
+      input.value = '';       // 允许再次选同一张
+      const task = this.studyQueue[this.studyIndex];
+      const item = task && task.it;
+      if (!item || !files.length) return;
+      await this.addImagesTo(item, files);
+    }
+
+    async addImagesTo(item, files) {
+      if (!item.imgs) item.imgs = [];
+      const before = item.imgs.length;
+      let failed = 0;
+      this.toast('正在压缩图片…');
+      for (const file of files) {
+        if (item.imgs.length >= IMG_MAX) break;
+        try {
+          const blob = await this.compressImage(file);
+          const name = await this.imageFileName(item, blob);
+          if (item.imgs.indexOf(name) !== -1) continue;          // 同一张图重复选，忽略
+          await this.imgPut({ f: name, blob: blob, up: 0, itemId: item.id, ts: Date.now() });
+          item.imgs.push(name);
+        } catch (e) { failed++; }
+      }
+      const added = item.imgs.length - before;
+      if (added) {
+        save(STORAGE_KEYS.words, this.words);
+        this.saveAndSync();
+        this.renderStudyCard();
+        this.scheduleImageUpload();
+        this.toast('已加 ' + added + ' 张图片');
+      } else if (failed) {
+        this.toast('图片没处理成功，换一张试试');
+      } else if (item.imgs.length >= IMG_MAX) {
+        this.toast('每个词最多 ' + IMG_MAX + ' 张，先删一张再加');
+      }
+    }
+
+    removeImage(idx) {
+      const task = this.studyQueue[this.studyIndex];
+      const item = task && task.it;
+      if (!item || !item.imgs) return;
+      if (!confirm('删掉这张图片？')) return;
+      item.imgs.splice(idx, 1);
+      if (!item.imgs.length) delete item.imgs;
+      save(STORAGE_KEYS.words, this.words);
+      this.saveAndSync();
+      this.renderStudyCard();
+      this.toast('已删除');
+    }
+
+    // 图片放哪：跟着中文走 —— 中译英中文在正面，英译中（只有复习）中文在背面
+    imageSlotFor(dir, isNew) {
+      if (this.studyType !== 'word') return '';
+      if (dir === 'zh2en') return 'prompt';
+      if (dir === 'en2zh' && !isNew) return 'answer';
+      return '';
+    }
+
+    // 正面（中译英：中文在正面）或背面（英译中复习：中文在背面）显示图片
+    async renderCardImages(item, dir, isNew) {
+      const pBox = document.getElementById('study-prompt-imgs');
+      const aBox = document.getElementById('study-answer-imgs');
+      if (!pBox || !aBox) return;
+      // 换卡/重绘时释放上一次的 object URL，否则 iOS 上会一直占内存
+      (this._imgUrls || []).forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+      this._imgUrls = [];
+      pBox.innerHTML = '';
+      aBox.innerHTML = '';
+      aBox.style.display = 'none';
+      const imgs = (item && item.imgs) || [];
+      const slot = this.imageSlotFor(dir, isNew);
+      if (!slot || !imgs.length) return;
+      const onAnswer = slot === 'answer';
+      const box = onAnswer ? aBox : pBox;
+      const token = this._imgRenderToken = (this._imgRenderToken || 0) + 1;
+      for (let i = 0; i < imgs.length; i++) {
+        const blob = await this.imgBlobFor(imgs[i]);
+        if (this._imgRenderToken !== token) return;          // 已经换卡，丢弃这次结果
+        if (!blob) continue;
+        const url = URL.createObjectURL(blob);
+        this._imgUrls.push(url);
+        const wrap = document.createElement('div');
+        wrap.className = 'thumb';
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        wrap.appendChild(img);
+        if (!onAnswer) {                 // 只有正面（中译英）给删图按钮，背面只读
+          const del = document.createElement('button');
+          del.className = 'del';
+          del.textContent = '×';
+          del.title = '删掉这张';
+          del.onclick = () => this.removeImage(i);
+          wrap.appendChild(del);
+        }
+        box.appendChild(wrap);
+      }
+      if (box.children && box.children.length) {
+        const revealed = !document.getElementById('study-answer').classList.contains('hidden');
+        box.style.display = (onAnswer && !revealed) ? 'none' : 'flex';
+      }
+    }
+
+    // 本机有就直接用；没有就联网取一次并写进 IndexedDB（之后断网也能看）
+    async imgBlobFor(f) {
+      const rec = await this.imgGet(f);
+      if (rec && rec.blob) return rec.blob;
+      try {
+        const res = await fetch(this.imgUrl(f), { cache: 'force-cache' });
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        await this.imgPut({ f: f, blob: blob, up: 1, ts: Date.now() });
+        return blob;
+      } catch (e) { return null; }
+    }
+
+    renderImageQueue() {
+      const el = document.getElementById('img-queue-bar');
+      if (!el) return;
+      el.classList.remove('bad');
+      if (this._imgUploading) {
+        el.classList.add('on');
+        el.textContent = '🖼 上传中 ' + (this._imgProgress || 0) + '/' + (this._imgPending || 0) + '…';
+        return;
+      }
+      if (this._imgError) {
+        el.classList.add('on', 'bad');
+        el.textContent = '⚠️ ' + (this._imgPending || 0) + ' 张待上传 · 点重试';
+        el.title = this._imgError;
+        return;
+      }
+      if (this._imgPending > 0) {
+        el.classList.add('on');
+        el.textContent = '🖼 ' + this._imgPending + ' 张待上传 · 点立即上传';
+        return;
+      }
+      if (this._imgOkAt && Date.now() - this._imgOkAt < 5000) {
+        el.classList.add('on');
+        el.textContent = '✅ 图片已同步';
+        return;
+      }
+      el.textContent = '';
+    }
+
+    // 上传节奏：攒够 5 张立即传；否则 5 分钟兜底；失败后 10/20/30 分钟退避
+    async scheduleImageUpload() {
+      const pend = (await this.imgAll()).filter(r => !r.up);
+      this._imgPending = pend.length;
+      this.renderImageQueue();
+      if (!pend.length) { this._imgBackoff = 0; return; }
+      if (pend.length >= IMG_FLUSH_NOW) return this.uploadImagesNow(false);
+      const wait = this._imgBackoff || IMG_FLUSH_DELAY;
+      if (this._imgTimer) clearTimeout(this._imgTimer);
+      this._imgTimer = setTimeout(() => this.uploadImagesNow(false), wait);
+    }
+
+    async uploadImagesNow(manual) {
+      if (this._imgUploading) return;
+      const token = (this.settings.gistToken || '').trim();
+      const pend = (await this.imgAll()).filter(r => !r.up);
+      this._imgPending = pend.length;
+      if (!pend.length) { this._imgError = ''; this.renderImageQueue(); return; }
+      if (!token) {
+        this._imgError = '没有配置 GitHub Token，图片传不上去';
+        this.renderImageQueue();
+        if (manual) this.toast('请先在设置里填 GitHub Token');
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        this._imgError = '当前没有网络，联网后会补传';
+        this.renderImageQueue();
+        if (manual) this.toast('当前没有网络，已排队，联网后自动补传');
+        return;
+      }
+      this._imgUploading = true;
+      this._imgError = '';
+      this._imgProgress = 0;
+      this.renderImageQueue();
+      try {
+        const ref = await this.githubJson('GET', 'https://api.github.com/repos/' + IMG_REPO + '/git/ref/heads/main', token);
+        const baseCommit = ref.object.sha;
+        const base = await this.githubJson('GET', 'https://api.github.com/repos/' + IMG_REPO + '/git/commits/' + baseCommit, token);
+        const entries = [];
+        for (const rec of pend) {
+          const b64 = await this.blobToBase64(rec.blob);
+          const out = await this.githubJson('POST', 'https://api.github.com/repos/' + IMG_REPO + '/git/blobs', token,
+            { content: b64, encoding: 'base64' });
+          entries.push({ path: rec.f, mode: '100644', type: 'blob', sha: out.sha });
+          this._imgProgress = entries.length;
+          this.renderImageQueue();
+        }
+        // 一次 commit 带走这批图片：一个 commit 只触发一次 Pages 构建
+        const tree = await this.githubJson('POST', 'https://api.github.com/repos/' + IMG_REPO + '/git/trees', token,
+          { base_tree: base.tree.sha, tree: entries });
+        const commit = await this.githubJson('POST', 'https://api.github.com/repos/' + IMG_REPO + '/git/commits', token,
+          { message: 'images: +' + entries.length, tree: tree.sha, parents: [baseCommit] });
+        await this.githubJson('PATCH', 'https://api.github.com/repos/' + IMG_REPO + '/git/refs/heads/main', token,
+          { sha: commit.sha });
+        for (const rec of pend) { rec.up = 1; await this.imgPut(rec); }
+        this._imgBackoff = 0;
+        this._imgPending = 0;
+        this._imgOkAt = Date.now();
+        if (manual) this.toast('图片已上传，其他设备 1~2 分钟后可见');
+      } catch (e) {
+        this._imgError = String((e && e.message) || e);
+        this._imgBackoff = Math.min(IMG_FLUSH_MAX_DELAY, Math.max(IMG_FLUSH_DELAY, (this._imgBackoff || IMG_FLUSH_DELAY) * 2));
+        if (this._imgTimer) clearTimeout(this._imgTimer);
+        this._imgTimer = setTimeout(() => this.uploadImagesNow(false), this._imgBackoff);
+        if (manual) this.toast('上传失败：' + this._imgError);
+      } finally {
+        this._imgUploading = false;
+        this.renderImageQueue();
+      }
+    }
+
+    blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => {
+          const s = String(fr.result || '');
+          const i = s.indexOf(',');
+          resolve(i >= 0 ? s.slice(i + 1) : s);
+        };
+        fr.onerror = () => reject(fr.error);
+        fr.readAsDataURL(blob);
+      });
+    }
+
+    async githubJson(method, url, token, body) {
+      const res = await fetch(url, {
+        method: method,
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Accept': 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json'
+        },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      let data = null;
+      try { data = await res.json(); } catch (e) {}
+      if (!res.ok) {
+        const msg = (data && data.message) || ('HTTP ' + res.status);
+        const err = new Error((res.status === 401 || res.status === 403)
+          ? 'Token 没权限或已过期（' + msg + '）' : msg);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    // 把云端所有图片灌进本机 IndexedDB：点了之后断网/换设备也能看
+    async preloadImages() {
+      if (this._imgPreloading) return;
+      const names = [];
+      (this.words || []).forEach(it => (it.imgs || []).forEach(f => names.push(f)));
+      if (!names.length) return this.toast('还没有任何图片');
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return this.toast('当前没有网络');
+      this._imgPreloading = true;
+      const el = document.getElementById('img-preload-status');
+      let ok = 0, fail = 0;
+      const say = t => { if (el) el.textContent = t; };
+      say('准备下载 ' + names.length + ' 张…');
+      for (const f of names) {
+        const rec = await this.imgGet(f);
+        if (rec && rec.blob) { ok++; continue; }
+        const blob = await this.imgBlobFor(f);
+        if (blob) ok++; else fail++;
+        if ((ok + fail) % 5 === 0) say('已下载 ' + ok + ' / ' + names.length + (fail ? '（失败 ' + fail + '）' : ''));
+        await new Promise(r => setTimeout(r, 60));   // 别把网络打满
+      }
+      say('完成：' + ok + ' 张可用' + (fail ? '，' + fail + ' 张失败' : ''));
+      this._imgPreloading = false;
+      this.toast('图片已下载到本机，断网也能看');
     }
 
     // Gist sync
