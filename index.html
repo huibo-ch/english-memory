@@ -588,7 +588,9 @@ audioIndex: 'em_audio_index'    // audio/index.json 的本地缓存
 };
 
 // 改动预算/复习规则时记得改这个号，避免旧会话里的旧预算继续生效
-const APP_BUILD = '2026-12-05.7';
+const APP_BUILD = '2026-12-05.8';
+// 音频文件版本号：重新裁剪/重录音频时 +1，靠它绕开 CDN 旧缓存
+const AUDIO_VER = 2;
 
 const DEFAULT_SETTINGS = {
   sentenceLimit: 20,
@@ -2293,8 +2295,8 @@ const item = task.it;
       // Auto-pronounce: English is the prompt (en2zh) — sentences 1x, words 3x
       // 只听音模块的 3 遍之间停一下，否则短词连成一片，听不出是三遍
       if (englishText) {
-        if (silent) this.speak(englishText, 3, 400);
-        else this.speak(englishText, isSentence ? 1 : 3);
+        if (silent) this.speak(englishText, 3, 250);
+        else this.speak(englishText, isSentence ? 1 : 3, 150);
       }
     }
 
@@ -2579,7 +2581,7 @@ box.innerHTML = modeLine + '<br><span style="color:#c0392b;">这台设备的系�
         const fin = m => { if (done) return; done = true; resolve(m); };
         a.onplaying = () => fin('正在播放 → 听到英文了吗');
         a.onerror = () => fin('加载失败：' + a.src);
-        a.src = this.audioUrl(text);
+        a.src = this.withAudioVer(this.audioUrl(text));
         const p = a.play();
         if (p && typeof p.catch === 'function') p.catch(e => fin('被拦：' + ((e && e.name) || '错误')));
         setTimeout(() => fin('2.5 秒内没开始播放'), 2500);
@@ -2835,13 +2837,19 @@ try { localStorage.removeItem(STORAGE_KEYS.missingAudio); } catch (e) {}
 this.renderMissingAudio();
 }
 
+// 给音频加上版本号，避开 GitHub Pages 的 CDN 旧缓存；词典音频是绝对地址，不加
+withAudioVer(url) {
+if (!url || url.indexOf('audio/') !== 0) return url;
+return url + '?v=' + AUDIO_VER;
+}
+
 // 播放预生成音频；拿不到 audio 元素时返回 false，交给系统语音
 speakClip(text, times, gap, forcedUrl) {
 if (!text) return false;
 try {
 const a = this.ttsAudioEl();
 if (!a) return false;
-const url = forcedUrl || this.audioUrl(text);
+const url = this.withAudioVer(forcedUrl || this.audioUrl(text));
 const n = Math.max(1, times || 1);
 const pause = Math.max(0, parseInt(gap, 10) || 0);
 const rate = parseFloat(this.settings.voiceRate) || 1;
@@ -3033,7 +3041,7 @@ if (a && typeof a.pause === 'function') { a.onended = null; a.onerror = null; a.
         extra.innerHTML = `${ph}<div style="margin-top:6px;"><button class="audio-btn" onclick="app.speak('${this.escapeAttr(english)}')">🔊 发音</button></div>`;
         // Auto-pronounce the revealed English answer — sentences 1x, words 3x
         const isSentence = this.studyType === 'sentence';
-        this.speak(english, isSentence ? 1 : 3);
+        this.speak(english, isSentence ? 1 : 3, 150);
       } else {
         extra.innerHTML = '';
       }
