@@ -439,7 +439,7 @@ revenue | ˈrevənjuː | 收入；营收
         </div>
         <select id="setting-voice-mode" onchange="app.saveSettings()">
           <option value="auto">自动（推荐）</option>
-          <option value="online">在线音频</option>
+          <option value="clip">音频文件（音质好）</option>
           <option value="native">系统语音</option>
         </select>
       </div>
@@ -585,7 +585,7 @@ syncState: 'em_sync_dirty'      // 还没传上去的改动（角标）
 };
 
 // 改动预算/复习规则时记得改这个号，避免旧会话里的旧预算继续生效
-const APP_BUILD = '2026-12-05.1';
+const APP_BUILD = '2026-12-05.2';
 
 const DEFAULT_SETTINGS = {
   sentenceLimit: 20,
@@ -595,7 +595,7 @@ const DEFAULT_SETTINGS = {
   zh2en: 1,
   voiceLang: 'en-US',
   voiceRate: '1',
-voiceMode: 'auto',   // auto：iOS 用在线音频（系统语音在 iOS 18 上会「合成成功但没声」），电脑用系统语音
+voiceMode: 'auto',   // auto：iOS 播音频文件（系统语音在 iOS 18 上会「合成成功但没声」），电脑用系统语音
   reviewLimit: 30,
   dayTimezone: 'Asia/Qatar',
   gistId: '',
@@ -840,7 +840,7 @@ synth.addEventListener('voiceschanged', () => this.renderVoiceInfo());
 // iOS/Safari 只允许「落在用户手势同一个调用栈里」的 speak() 真的发声，
 // 其余一律静默丢弃。所以首次触摸/点击时先静音地说一个字，把语音会话解开。
 ['touchstart', 'touchend', 'click', 'keydown'].forEach(ev => {
-try { document.addEventListener(ev, () => this.unlockSpeech(), { passive: true, once: true }); } catch (e) {}
+try { document.addEventListener(ev, () => { this.unlockSpeech(); this.unlockClip(); }, { passive: true, once: true }); } catch (e) {}
 });
 }
 
@@ -1029,7 +1029,7 @@ this.daily = { date: this.today, sentenceNew: 0, sentenceDone: 0, sentenceCorrec
       set('setting-rev-grammar', this.settings.revGrammar);
 set('setting-voice-lang', this.settings.voiceLang);
 set('setting-voice-rate', this.settings.voiceRate);
-set('setting-voice-mode', this.settings.voiceMode || 'auto');
+set('setting-voice-mode', this.settings.voiceMode === 'online' ? 'clip' : (this.settings.voiceMode || 'auto'));
       set('setting-day-tz', this.settings.dayTimezone || 'Asia/Qatar');
       set('setting-gist-id', this.settings.gistId || '');
       set('setting-gist-token', this.settings.gistToken || '');
@@ -2486,7 +2486,9 @@ renderVoiceInfo() {
 const box = document.getElementById('voice-info');
 if (!box) return;
 const voices = this.availableVoices();
-if (!voices.length) { box.innerHTML = ''; return; }
+const clip = this.useAudioClip();
+const modeLine = '发声方式：' + (clip ? '音频文件（audio/' + this.audioAccent() + '，离线也稳）' : '系统语音');
+if (!voices.length && !clip) { box.innerHTML = ''; return; }
 const en = voices.filter(v => /^en/i.test(v.lang || ''));
 if (en.length) {
 // 把「设置的口音」和「真正会用的语音」都写出来：排查「选了英音却听到美音」时一眼能看清
@@ -2497,7 +2499,7 @@ const detail = en.map(v => {
 const l = this.normVoiceLang(v);
 return this.escHtml(v.name || l) + '（' + this.escHtml(l) + (v.localService === false ? ' · 未下载' : '') + '）';
 }).join('、');
-box.innerHTML = '设置：' + (want === 'en-gb' ? '英式' : '美式') + '（' + want + '）　实际使用：'
+box.innerHTML = modeLine + '<br>设置：' + (want === 'en-gb' ? '英式' : '美式') + '（' + want + '）　实际使用：'
 + (picked ? this.escHtml(picked.name || pickedLang) + '（' + this.escHtml(pickedLang) + '）' : '未知')
 + (picked && pickedLang !== want ? ' <span style="color:#c0392b;">口音与设置不一致</span>' : '')
 + '<div style="margin-top:6px;">已装英语语音：' + detail + '</div>'
@@ -2505,9 +2507,11 @@ box.innerHTML = '设置：' + (want === 'en-gb' ? '英式' : '美式') + '（' +
 + '<button class="audio-btn" style="margin-left:8px;" onclick="app.speechSelfTest()">🔬 发音自检</button>'
 + '<button class="audio-btn" style="margin-left:8px;" onclick="app.beepNow()">🔔 提示音</button></div>';
 } else {
-box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英语语音，发音只能用中文语音代读。</span> '
+box.innerHTML = modeLine + '<br><span style="color:#c0392b;">这台设备的系统里没有英语语音（不影响播放音频文件）。</span> '
 + '装法（Windows）：设置 → 时间和语言 → 语言 → 添加 English (United States) → 勾选「语音」→ 装完刷新本页。'
-+ '<div style="margin-top:6px;"><button class="audio-btn" onclick="app.speechSelfTest()">🔬 发音自检</button></div>';
++ '<div style="margin-top:6px;"><button class="audio-btn" onclick="app.tryVoice()">🔊 试听一句</button>'
++ '<button class="audio-btn" style="margin-left:8px;" onclick="app.speechSelfTest()">🔬 发音自检</button>'
++ '<button class="audio-btn" style="margin-left:8px;" onclick="app.beepNow()">🔔 提示音</button></div>';
 }
 }
 
@@ -2550,8 +2554,8 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
       setTimeout(() => finish(startAt >= 0 ? '开始发声但 4 秒没结束（onstart ' + startAt + 'ms）' : '4 秒内没有任何事件 → 被系统静默丢弃'), 4000);
     });
     try { if (synth.speaking || synth.pending) synth.cancel(); } catch (e) {}
-    // E 放在最前面：此时刚点的按钮手势还有效，能真正验出在线音频行不行
-    push('E 在线音频：' + (await this.onlineTrial('Invoice, contract, profit.')));
+    // E 放在最前面：此时刚点的按钮手势还有效，能真正验出音频文件能不能放
+    push('E 音频文件：' + (await this.onlineTrial('Invoice, contract, profit.')));
     push(await trial('A 带 voice 同步念', u => { if (picked) u.voice = picked; u.lang = want; }));
     push(await trial('B 只设 lang 不带 voice', u => { u.lang = want; }));
     push(await trial('C 先 resume 再念', u => { u.lang = want; try { synth.resume(); } catch (e) {} }));
@@ -2559,7 +2563,7 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
     push('（D 在手势过期后常被拦，不算数；听到没听到请用上面的「🔔 提示音」按钮单独试）');
   }
 
-  // 在线音频试验：能播放就返回一句提示（听到与否由耳朵判断）
+  // 音频文件试验：能播放就返回一句提示（听到与否由耳朵判断）
   onlineTrial(text) {
     return new Promise(resolve => {
       try {
@@ -2569,8 +2573,8 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
         let done = false;
         const fin = m => { if (done) return; done = true; resolve(m); };
         a.onplaying = () => fin('正在播放 → 听到英文了吗');
-        a.onerror = () => fin('加载失败（网络或接口不可达）');
-        a.src = this.onlineTTSUrl(text);
+        a.onerror = () => fin('加载失败：' + a.src);
+        a.src = this.audioUrl(text);
         const p = a.play();
         if (p && typeof p.catch === 'function') p.catch(e => fin('被拦：' + ((e && e.name) || '错误')));
         setTimeout(() => fin('2.5 秒内没开始播放'), 2500);
@@ -2631,44 +2635,118 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
   }
 
 speak(text, times, gap) {
-if (this.useOnlineVoice() && this.speakOnline(text, times, gap)) return;
+if (this.useAudioClip() && this.speakClip(text, times, gap)) return;
 return this.speakNative(text, times, gap);
 }
 
 // iOS 上系统语音是「合成成功但没声」（iOS 18 实测：onstart/onend 都触发，就是听不见），
-// 所以 iOS 默认改成播放在线 TTS 音频，任意文本都能读，不用预生成音频库
-useOnlineVoice() {
+// 所以 iOS 默认改成播放预生成的 mp3：音频由神经网络语音离线合成，页面只负责放文件，
+// 音质比系统语音更稳，也不依赖任何第三方接口
+useAudioClip() {
 const mode = this.settings.voiceMode || 'auto';
-if (mode === 'online') return true;
 if (mode === 'native') return false;
+if (mode === 'clip' || mode === 'online') return true;
 return this.isIOS();
 }
 
-onlineTTSUrl(text) {
-const gb = (this.settings.voiceLang || 'en-US') === 'en-GB';
-return 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + (gb ? 'en-GB' : 'en-US')
-+ '&q=' + encodeURIComponent(String(text).slice(0, 190));
+audioAccent() {
+return (this.settings.voiceLang || 'en-US') === 'en-GB' ? 'gb' : 'us';
 }
 
-// 播在线音频；拿不到 audio 元素或播不动时返回 false，让调用方回退到系统语音
-speakOnline(text, times, gap) {
-if (!text) return false;
+// 文件名规则必须和生成脚本 tts_generate.py 一致，否则找不到音频
+audioSlug(text) {
+const s = String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+return s || 'x';
+}
+
+fnv1a(text) {
+const s = String(text || '');
+let bytes;
+try { bytes = new TextEncoder().encode(s); } catch (e) {
+bytes = [];
+const enc = encodeURIComponent(s);
+for (let i = 0; i < enc.length; i++) {
+const ch = enc.charAt(i);
+if (ch === '%') { bytes.push(parseInt(enc.substr(i + 1, 2), 16)); i += 2; }
+else bytes.push(enc.charCodeAt(i));
+}
+}
+let h = 0x811c9dc5;
+for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+return h.toString(16);
+}
+
+// 单词 → audio/<口音>/w/<slug>.mp3（人眼能核对）；句子 → audio/<口音>/s/<原文哈希>.mp3
+audioUrl(text) {
+const accent = this.audioAccent();
+const slug = this.audioSlug(text);
+const set = this.wordSlugSet();
+const isWord = set.has(slug) || (!set.size && !/\s/.test(String(text || '').trim()));
+return isWord ? 'audio/' + accent + '/w/' + slug + '.mp3'
+: 'audio/' + accent + '/s/' + this.fnv1a(String(text || '').trim()) + '.mp3';
+}
+
+wordSlugSet() {
+const n = (this.words || []).length;
+if (!this._wordSlugSet || this._wordSlugLen !== n) {
+const set = new Set();
+(this.words || []).forEach(w => { if (w && w.word) set.add(this.audioSlug(w.word)); });
+this._wordSlugSet = set;
+this._wordSlugLen = n;
+}
+return this._wordSlugSet;
+}
+
+// 取（并缓存）唯一那个播放音频文件的 <audio> 元素
+ttsAudioEl() {
+if (this._ttsAudio !== undefined) return this._ttsAudio;
 try {
-let a = this._ttsAudio;
-if (a === undefined) {
-a = document.createElement('audio');
-if (typeof a.play !== 'function') { this._ttsAudio = null; return false; }
-if (typeof a.setAttribute === 'function') a.setAttribute('playsinline', '');
+const a = document.createElement('audio');
+if (typeof a.play !== 'function') { this._ttsAudio = null; return null; }
+if (typeof a.setAttribute === 'function') { a.setAttribute('playsinline', ''); a.setAttribute('webkit-playsinline', ''); }
 a.preload = 'auto';
 this._ttsAudio = a;
+} catch (e) { this._ttsAudio = null; }
+return this._ttsAudio;
 }
+
+// iOS 只允许「用户点过的那一下」打开自动播放：首次触摸时先用静音 wav 把这个元素解锁，
+// 之后翻卡后的自动发音（不在手势里）才不会被系统拦下
+unlockClip() {
+if (this._clipUnlocked) return;
+const a = this.ttsAudioEl();
+if (!a) return;
+this._clipUnlocked = true;
+try {
+const wa = this.wakeAudio();
+if (!wa || !wa.src) { this._clipUnlocked = false; return; }
+a.__url = '';
+a.onended = null;
+a.onerror = null;
+a.volume = 0;
+a.src = wa.src;
+const restore = () => { try { a.volume = 1; } catch (e) {} };
+const p = a.play();
+if (p && typeof p.then === 'function') p.then(restore).catch(() => { this._clipUnlocked = false; restore(); });
+else restore();
+} catch (e) { this._clipUnlocked = false; }
+}
+
+// 播放预生成音频；拿不到 audio 元素时返回 false，交给系统语音
+speakClip(text, times, gap) {
+if (!text) return false;
+try {
+const a = this.ttsAudioEl();
 if (!a) return false;
 const n = Math.max(1, times || 1);
 const pause = Math.max(0, parseInt(gap, 10) || 0);
+const rate = parseFloat(this.settings.voiceRate) || 1;
 // 与系统语音共用同一个 token：换卡时两边一起停
 this._speakToken = (this._speakToken || 0) + 1;
 const token = this._speakToken;
 try { a.pause(); } catch (e) {}
+// 语速设置对音频同样生效（变速不变调）
+try { a.playbackRate = rate; } catch (e) {}
 let played = 0;
 const replay = () => {
 if (this._speakToken !== token) return;
@@ -2682,8 +2760,22 @@ if (this._speakToken !== token) return;
 played++;
 if (played < n) setTimeout(() => { if (this._speakToken === token) { try { a.currentTime = 0; } catch (e) {} replay(); } }, pause);
 };
-a.onerror = () => { if (this._speakToken === token) this.speakNative(text, Math.max(1, n - played), gap); };
-const url = this.onlineTTSUrl(text);
+a.onerror = () => {
+if (this._speakToken !== token) return;
+// 本地没这个音频（新导入的词还没预生成）：单个词先试词典音频，再不行回退系统语音
+if (!a.__dictTried && !/\s/.test(String(text).trim())) {
+a.__dictTried = true;
+const dict = 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(String(text))
++ '&type=' + (this.audioAccent() === 'gb' ? 1 : 2);
+a.__url = dict;
+a.src = dict;
+replay();
+return;
+}
+this.speakNative(text, Math.max(1, n - played), gap);
+};
+const url = this.audioUrl(text);
+a.__dictTried = false;
 if (a.__url !== url) { a.__url = url; a.src = url; }
 else { try { a.currentTime = 0; } catch (e) {} }
 replay();
@@ -2789,7 +2881,7 @@ stopSpeak() {
 // 作废已排队但还没开口的发音（speak 里有 60ms 的 cancel 保护延迟）
 this._speakToken = (this._speakToken || 0) + 1;
 try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
-// 在线音频也要停，否则切卡后上一张的重复还会继续
+// 音频文件也要停，否则切卡后上一张的重复还会继续
 try {
 const a = this._ttsAudio;
 if (a && typeof a.pause === 'function') { a.onended = null; a.onerror = null; a.pause(); }
