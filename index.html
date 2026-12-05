@@ -445,6 +445,7 @@ revenue | ˈrevənjuː | 收入；营收
       </div>
       <div id="voice-info" style="font-size:12px;color:var(--text-light);line-height:1.6;margin:0 0 12px;"></div>
       <div id="speech-test" style="font-size:12px;color:var(--text-light);line-height:1.7;margin:0 0 12px;word-break:break-all;"></div>
+      <div id="missing-audio" style="font-size:12px;color:var(--text-light);line-height:1.7;margin:0 0 12px;"></div>
       <div class="setting-row">
         <div>
           <div class="setting-label">语速</div>
@@ -581,11 +582,12 @@ revenue | ˈrevənjuː | 收入；营收
 sessions: 'em_sessions',        // 按频道保存的未完成会话
 build: 'em_build',              // 已运行过的代码版本，升级时用来丢弃旧会话
 syncHashes: 'em_sync_hashes',   // 上次成功上传时每个同步文件的指纹（只传变动的文件）
-syncState: 'em_sync_dirty'      // 还没传上去的改动（角标）
+syncState: 'em_sync_dirty',     // 还没传上去的改动（角标）
+missingAudio: 'em_audio_missing' // 找不到离线音频的内容（待补生成）
 };
 
 // 改动预算/复习规则时记得改这个号，避免旧会话里的旧预算继续生效
-const APP_BUILD = '2026-12-05.3';
+const APP_BUILD = '2026-12-05.4';
 
 const DEFAULT_SETTINGS = {
   sentenceLimit: 20,
@@ -1011,7 +1013,7 @@ this.daily = { date: this.today, sentenceNew: 0, sentenceDone: 0, sentenceCorrec
       if (page === 'sentences') this.renderSentenceList();
       if (page === 'words') this.renderWordList();
       if (page === 'grammar') this.renderGrammarList();
-      if (page === 'settings') { this.renderSyncVolume(); this.renderVoiceInfo(); }
+      if (page === 'settings') { this.renderSyncVolume(); this.renderVoiceInfo(); this.renderMissingAudio(); }
       this.renderSyncBadge();
     }
 
@@ -1036,6 +1038,7 @@ set('setting-voice-mode', this.settings.voiceMode === 'online' ? 'clip' : (this.
       set('setting-auto-sync', this.settings.autoSync === 'off' ? 'off' : 'on');
       this.renderSyncVolume();
       this.renderVoiceInfo();
+      this.renderMissingAudio();
     }
 
     saveSettings(silent) {
@@ -2732,6 +2735,52 @@ else restore();
 } catch (e) { this._clipUnlocked = false; }
 }
 
+// 记下没找到音频的内容（新导入的词/句），设置页可一键复制清单交给 CatPaw 补生成
+missingAudioList() {
+try {
+const raw = localStorage.getItem(STORAGE_KEYS.missingAudio);
+const arr = raw ? JSON.parse(raw) : [];
+return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x) : [];
+} catch (e) { return []; }
+}
+
+noteMissingAudio(text) {
+const t = String(text || '').trim();
+if (!t) return;
+try {
+const list = this.missingAudioList();
+if (list.indexOf(t) > -1) return;
+list.push(t);
+if (list.length > 500) list.splice(0, list.length - 500);
+localStorage.setItem(STORAGE_KEYS.missingAudio, JSON.stringify(list));
+} catch (e) {}
+if (document.getElementById('missing-audio')) this.renderMissingAudio();
+}
+
+renderMissingAudio() {
+const box = document.getElementById('missing-audio');
+if (!box) return;
+const list = this.missingAudioList();
+if (!list.length) { box.innerHTML = ''; return; }
+box.innerHTML = '<span style="color:#c0392b;">有 ' + list.length + ' 条内容还没有离线音频</span>'
++ '（单词会自动用词典音频顶上；句子在 iPhone 上会没声音）。'
++ '<div style="margin-top:6px;"><button class="audio-btn" onclick="app.copyMissingAudio()">📋 复制清单</button>'
++ '<button class="audio-btn" style="margin-left:8px;" onclick="app.clearMissingAudio()">清空</button></div>';
+}
+
+copyMissingAudio() {
+const list = this.missingAudioList();
+if (!list.length) return;
+try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(list.join('\n')); } catch (e) {}
+const box = document.getElementById('missing-audio');
+if (box) box.innerHTML = '已复制 ' + list.length + ' 条，发给 CatPaw 就能补生成音频。';
+}
+
+clearMissingAudio() {
+try { localStorage.removeItem(STORAGE_KEYS.missingAudio); } catch (e) {}
+this.renderMissingAudio();
+}
+
 // 播放预生成音频；拿不到 audio 元素时返回 false，交给系统语音
 speakClip(text, times, gap) {
 if (!text) return false;
@@ -2774,6 +2823,7 @@ replay();
 }, 40);
 return;
 }
+this.noteMissingAudio(text);
 // 本地没这个音频（新导入的词还没预生成）：单个词先试词典音频，再不行回退系统语音
 if (!a.__dictTried && !/\s/.test(String(text).trim())) {
 a.__dictTried = true;
