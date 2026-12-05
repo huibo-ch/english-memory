@@ -79,6 +79,7 @@
       background: #fff; color: var(--primary); font-size: 15px; cursor: pointer;
       display: flex; align-items: center; justify-content: center; padding: 0;
     }
+    .img-add-btn.off { border-color: var(--border); color: var(--text-light); opacity: .5; }
     /* 卡片图片：1 张铺满、2~3 张并排；contain 保证不裁掉内容 */
     .study-imgs { display: flex; gap: 8px; justify-content: center; align-items: flex-start; margin: -10px 0 18px; }
     .study-imgs:empty { display: none; }
@@ -523,7 +524,6 @@ revenue | ˈrevənjuː | 收入；营收
       <button class="btn btn-outline btn-block" onclick="app.exportData()">导出所有数据（备份）</button>
       <button class="btn btn-outline btn-block" onclick="document.getElementById('import-file').click()">导入数据（恢复）</button>
       <input type="file" id="import-file" style="display:none" accept=".json" onchange="app.importData(this)">
-      <input type="file" id="image-file" style="display:none" accept="image/*" onchange="app.onImagePicked(this)">
       <button class="btn btn-danger btn-block" onclick="app.resetData()" style="margin-top:12px;">重置所有数据</button>
     </div>
   </div>
@@ -550,6 +550,7 @@ revenue | ˈrevənjuː | 收入；营收
           <button id="study-img-add" class="img-add-btn" style="display:none;" onclick="app.pickImage()" title="加图片">🖼</button>
         </div>
         <div class="study-imgs" id="study-prompt-imgs"></div>
+        <input type="file" id="image-file" accept="image/*" onchange="app.onImagePicked(this)" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;">
         <div class="phonetic-bar" id="study-phonetic">点击句子中的单词查看音标</div>
         <div class="study-answer hidden" id="study-answer" onclick="app.showAnswer()"></div>
 <div class="study-imgs" id="study-answer-imgs" style="display:none;"></div>
@@ -3647,6 +3648,7 @@ if (data.words) { this.words = data.words; save(STORAGE_KEYS.words, this.words);
       this._imgUrls = [];
       pBox.innerHTML = '';
       aBox.innerHTML = '';
+      pBox.style.display = 'none';
       aBox.style.display = 'none';
       const imgs = (item && item.imgs) || [];
       const slot = this.imageSlotFor(dir, isNew);
