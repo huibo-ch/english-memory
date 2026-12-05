@@ -434,6 +434,7 @@ revenue | ˈrevənjuː | 收入；营收
         </select>
       </div>
       <div id="voice-info" style="font-size:12px;color:var(--text-light);line-height:1.6;margin:0 0 12px;"></div>
+      <div id="speech-test" style="font-size:12px;color:var(--text-light);line-height:1.7;margin:0 0 12px;word-break:break-all;"></div>
       <div class="setting-row">
         <div>
           <div class="setting-label">语速</div>
@@ -574,7 +575,7 @@ syncState: 'em_sync_dirty'      // 还没传上去的改动（角标）
 };
 
 // 改动预算/复习规则时记得改这个号，避免旧会话里的旧预算继续生效
-const APP_BUILD = '2026-11-07.3';
+const APP_BUILD = '2026-12-05.1';
 
 const DEFAULT_SETTINGS = {
   sentenceLimit: 20,
@@ -2449,16 +2450,54 @@ box.innerHTML = '设置：' + (want === 'en-gb' ? '英式' : '美式') + '（' +
 + (picked ? this.escHtml(picked.name || pickedLang) + '（' + this.escHtml(pickedLang) + '）' : '未知')
 + (picked && pickedLang !== want ? ' <span style="color:#c0392b;">口音与设置不一致</span>' : '')
 + '<div style="margin-top:6px;">已装英语语音：' + detail + '</div>'
-+ '<div style="margin-top:6px;"><button class="audio-btn" onclick="app.tryVoice()">🔊 试听一句</button></div>';
++ '<div style="margin-top:6px;"><button class="audio-btn" onclick="app.tryVoice()">🔊 试听一句</button>'
++ '<button class="audio-btn" style="margin-left:8px;" onclick="app.speechSelfTest()">🔬 发音自检</button></div>';
 } else {
 box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英语语音，发音只能用中文语音代读。</span> '
-+ '装法（Windows）：设置 → 时间和语言 → 语言 → 添加 English (United States) → 勾选「语音」→ 装完刷新本页。';
++ '装法（Windows）：设置 → 时间和语言 → 语言 → 添加 English (United States) → 勾选「语音」→ 装完刷新本页。'
++ '<div style="margin-top:6px;"><button class="audio-btn" onclick="app.speechSelfTest()">🔬 发音自检</button></div>';
 }
 }
 
 // 设置页的试听：不用去学习页就能确认这台机器的英语发音好不好
   tryVoice() {
     this.speak('This is your English voice. Invoice, contract, profit.', 1);
+  }
+
+  // 一键发音自检：把 iOS/Safari 上「点了没声」的原因直接列在页面上，截图就能定位
+  async speechSelfTest() {
+    const out = document.getElementById('speech-test');
+    if (!out) return;
+    const lines = [];
+    const render = () => { out.innerHTML = lines.map(l => this.escHtml(l)).join('<br>'); };
+    const push = l => { lines.push(l); render(); };
+    lines.length = 0;
+    push('版本 ' + APP_BUILD + '　iOS：' + (this.isIOS() ? '是' : '否') + '　点完等 10 秒再截图');
+    const synth = window.speechSynthesis;
+    if (!synth) { push('✘ 这台浏览器没有 speechSynthesis，网页内无法发音'); return; }
+    push('引擎：speaking=' + synth.speaking + ' pending=' + synth.pending + ' paused=' + synth.paused);
+    const vs = this.availableVoices();
+    push('语音 ' + vs.length + ' 个：' + (vs.length ? vs.map(v => (v.lang || '?') + '/' + (v.name || '?') + (v.localService === false ? '(未下载)' : '')).join('、') : '（空）'));
+    const want = this.settings.voiceLang || 'en-US';
+    const picked = this.pickVoice(vs, want);
+    push('设置 ' + want + '　选中 ' + (picked ? picked.name + '（' + picked.lang + '）' : '无'));
+    render();
+    const trial = (label, build) => new Promise(resolve => {
+      const t0 = Date.now();
+      let startAt = -1, settled = false;
+      const finish = msg => { if (settled) return; settled = true; resolve(label + '：' + msg); };
+      const u = new SpeechSynthesisUtterance('Hello, this is a voice test.');
+      build(u);
+      u.onstart = () => { startAt = Date.now() - t0; };
+      u.onend = () => finish('出声 ✔ ' + startAt + 'ms 开始 / ' + (Date.now() - t0) + 'ms 结束');
+      u.onerror = e => finish('报错 ✘ ' + String((e && e.error) || 'unknown'));
+      try { synth.speak(u); } catch (e) { finish('speak 抛错 ✘ ' + (e && e.message)); return; }
+      setTimeout(() => finish(startAt >= 0 ? '开始发声但 4 秒没结束（onstart ' + startAt + 'ms）' : '4 秒内没有任何事件 → 被系统静默丢弃'), 4000);
+    });
+    try { if (synth.speaking || synth.pending) synth.cancel(); } catch (e) {}
+    push(await trial('A 带 voice 同步念', u => { if (picked) u.voice = picked; u.lang = want; }));
+    push(await trial('B 只设 lang 不带 voice', u => { u.lang = want; }));
+    push(await trial('C 先 resume 再念', u => { u.lang = want; try { synth.resume(); } catch (e) {} }));
   }
 
 speak(text, times, gap) {
@@ -2498,7 +2537,8 @@ if (voice && gotLang && gotLang !== wantLang && !this._accentNoticeShown) {
 this._accentNoticeShown = true;
 this.toast('本机没有「' + (wantLang === 'en-gb' ? '英式' : '美式') + '」语音，暂用「' + (voice.name || gotLang) + '」（' + gotLang + '）代读');
 }
-synth.cancel();
+// iOS：空闲时的 cancel() 会把刚建好的音频会话一起清掉，只有在真的在念时才打断
+if (!ios || synth.speaking || synth.pending) synth.cancel();
 const start = () => {
 if (this._speakToken !== token) return;
 let alive = 0;
