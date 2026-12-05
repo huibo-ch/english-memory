@@ -2539,6 +2539,35 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
     push(await trial('A 带 voice 同步念', u => { if (picked) u.voice = picked; u.lang = want; }));
     push(await trial('B 只设 lang 不带 voice', u => { u.lang = want; }));
     push(await trial('C 先 resume 再念', u => { u.lang = want; try { synth.resume(); } catch (e) {} }));
+    push('D 提示音（不走语音，走 audio）：' + (await this.beepTest()));
+  }
+
+  // 播一段 0.4 秒的哔声（不走 Web Speech）：用来分辨「声音出不来」是语音路由问题还是整个页面没声音
+  beepTest() {
+    return new Promise(resolve => {
+      try {
+        const rate = 22050, n = Math.round(rate * 0.4);
+        const buf = new ArrayBuffer(44 + n * 2);
+        const v = new DataView(buf);
+        const w = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+        w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+        v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+        v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+        w(36, 'data'); v.setUint32(40, n * 2, true);
+        for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * 660 * i / rate) * 12000), true);
+        const a = document.createElement('audio');
+        a.volume = 1;
+        a.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+        let done = false;
+        const fin = m => { if (done) return; done = true; resolve(m); };
+        a.onplaying = () => fin('正在播放 → 听到喀声了吗');
+        a.onerror = () => fin('audio 报错 → 页面音频本身就不行');
+        const p = a.play();
+        if (p && typeof p.catch === 'function') p.catch(e => fin('被拦：' + ((e && e.name) || '错误')));
+        setTimeout(() => fin('已发起但 2 秒没进入播放'), 2000);
+      } catch (e) { resolve('生成失败：' + (e && e.message)); }
+    });
   }
 
 speak(text, times, gap) {
