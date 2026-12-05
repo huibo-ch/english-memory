@@ -585,7 +585,7 @@ syncState: 'em_sync_dirty'      // 还没传上去的改动（角标）
 };
 
 // 改动预算/复习规则时记得改这个号，避免旧会话里的旧预算继续生效
-const APP_BUILD = '2026-12-05.2';
+const APP_BUILD = '2026-12-05.3';
 
 const DEFAULT_SETTINGS = {
   sentenceLimit: 20,
@@ -2738,6 +2738,7 @@ if (!text) return false;
 try {
 const a = this.ttsAudioEl();
 if (!a) return false;
+const url = this.audioUrl(text);
 const n = Math.max(1, times || 1);
 const pause = Math.max(0, parseInt(gap, 10) || 0);
 const rate = parseFloat(this.settings.voiceRate) || 1;
@@ -2762,6 +2763,18 @@ if (played < n) setTimeout(() => { if (this._speakToken === token) { try { a.cur
 };
 a.onerror = () => {
 if (this._speakToken !== token) return;
+// 上一个音频的 error 事件常常迟一拍才到，先原地址重试一次，再判断是不是真的缺文件
+if (!a.__retried) {
+a.__retried = true;
+setTimeout(() => {
+if (this._speakToken !== token) return;
+try { a.currentTime = 0; } catch (e) {}
+a.__url = url;
+a.src = url;
+replay();
+}, 40);
+return;
+}
 // 本地没这个音频（新导入的词还没预生成）：单个词先试词典音频，再不行回退系统语音
 if (!a.__dictTried && !/\s/.test(String(text).trim())) {
 a.__dictTried = true;
@@ -2774,7 +2787,7 @@ return;
 }
 this.speakNative(text, Math.max(1, n - played), gap);
 };
-const url = this.audioUrl(text);
+a.__retried = false;
 a.__dictTried = false;
 if (a.__url !== url) { a.__url = url; a.src = url; }
 else { try { a.currentTime = 0; } catch (e) {} }
