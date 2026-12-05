@@ -583,11 +583,12 @@ sessions: 'em_sessions',        // 按频道保存的未完成会话
 build: 'em_build',              // 已运行过的代码版本，升级时用来丢弃旧会话
 syncHashes: 'em_sync_hashes',   // 上次成功上传时每个同步文件的指纹（只传变动的文件）
 syncState: 'em_sync_dirty',     // 还没传上去的改动（角标）
-missingAudio: 'em_audio_missing' // 找不到离线音频的内容（待补生成）
+missingAudio: 'em_audio_missing', // 找不到离线音频的内容（待补生成）
+audioIndex: 'em_audio_index'    // audio/index.json 的本地缓存
 };
 
 // 改动预算/复习规则时记得改这个号，避免旧会话里的旧预算继续生效
-const APP_BUILD = '2026-12-05.5';
+const APP_BUILD = '2026-12-05.6';
 
 const DEFAULT_SETTINGS = {
   sentenceLimit: 20,
@@ -808,6 +809,7 @@ CURRENT_TZ = this.settings.dayTimezone || 'Asia/Qatar';
       this.applySettingsUI();
       this.refreshDashboard();
       this.renderSyncBadge();
+      this.loadAudioIndex();
 
       // Check URL params for Gist credentials (for quick bookmark access)
       this.parseUrlParams();
@@ -2638,8 +2640,57 @@ box.innerHTML = modeLine + '<br><span style="color:#c0392b;">这台设备的系�
   }
 
 speak(text, times, gap) {
-if (this.useAudioClip() && this.speakClip(text, times, gap)) return;
+if (this.useAudioClip()) {
+// 音频索引已加载时，直接判断有没有这条音频：没有就别先 404 再回退，快也干净
+if (this._audioIndex && !this.hasClip(text)) {
+this.noteMissingAudio(text);
+if (!/\s/.test(String(text || '').trim()) && this.speakClip(text, times, gap, this.dictAudioUrl(text))) return;
 return this.speakNative(text, times, gap);
+}
+if (this.speakClip(text, times, gap)) return;
+}
+return this.speakNative(text, times, gap);
+}
+
+// 单词的在线词典音频（句子不支持）；只在没预生成音频时用
+dictAudioUrl(text) {
+return 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(String(text))
++ '&type=' + (this.audioAccent() === 'gb' ? 1 : 2);
+}
+
+// 拉取 audio/index.json（哪些音频已经有了），缓存在本地，避免每次先 404
+loadAudioIndex() {
+try {
+const raw = localStorage.getItem(STORAGE_KEYS.audioIndex);
+if (raw) {
+const o = JSON.parse(raw);
+if (o && Array.isArray(o.list)) this._audioIndex = new Set(o.list);
+}
+} catch (e) {}
+const finish = (list, v) => {
+if (!Array.isArray(list)) return;
+this._audioIndex = new Set(list);
+try { localStorage.setItem(STORAGE_KEYS.audioIndex, JSON.stringify({ v: v, list: list })); } catch (e) {}
+};
+try {
+fetch('audio/index.json', { cache: 'no-cache' })
+.then(r => (r && r.ok ? r.json() : null))
+.then(o => { if (o && Array.isArray(o.list)) finish(o.list, o.v); })
+.catch(() => {});
+} catch (e) {}
+}
+
+// 这条内容有没有离线音频；索引还没加载完就乐观返回 true（退回试一次再回退）
+hasClip(text) {
+const idx = this._audioIndex;
+if (!idx) return true;
+const accent = this.audioAccent();
+const slug = this.audioSlug(text);
+const set = this.wordSlugSet();
+const isWord = set.has(slug) || (!set.size && !/\s/.test(String(text || '').trim()));
+const path = isWord ? accent + '/w/' + slug + '.mp3'
+: accent + '/s/' + this.fnv1a(String(text || '').trim()) + '.mp3';
+return idx.has(path);
 }
 
 // iOS 上系统语音是「合成成功但没声」（iOS 18 实测：onstart/onend 都触发，就是听不见），
@@ -2782,12 +2833,12 @@ this.renderMissingAudio();
 }
 
 // 播放预生成音频；拿不到 audio 元素时返回 false，交给系统语音
-speakClip(text, times, gap) {
+speakClip(text, times, gap, forcedUrl) {
 if (!text) return false;
 try {
 const a = this.ttsAudioEl();
 if (!a) return false;
-const url = this.audioUrl(text);
+const url = forcedUrl || this.audioUrl(text);
 const n = Math.max(1, times || 1);
 const pause = Math.max(0, parseInt(gap, 10) || 0);
 const rate = parseFloat(this.settings.voiceRate) || 1;
@@ -2841,7 +2892,8 @@ if (played < n) setTimeout(() => { if (this._speakToken === token) { try { a.cur
 };
 a.onerror = fail;
 a.__retried = false;
-a.__dictTried = false;
+// 已经是词典音频（兜底路径）就不要再“再试一次词典”
+a.__dictTried = !!forcedUrl;
 if (a.__url !== url) { a.__url = url; a.src = url; }
 else { try { a.currentTime = 0; } catch (e) {} }
 // 语速设置对音频同样生效（变速不变调）；换 src 会把 playbackRate 重置回 1，所以放在后面设
