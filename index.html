@@ -2383,11 +2383,49 @@ return (navigator.platform === 'MacIntel' || /Macintosh/.test(ua)) && (navigator
 } catch (e) { return false; }
 }
 
+// 一段 0.2 秒的静音 wav（运行时拼，不往源码里塞 base64）：
+// iOS 上用它把音频会话从「环境音」切到「媒体播放」类别。Web Speech 在环境音类别下
+// 会被静音开关/接收器路由影响，表现为「API 说在念、但耳朵听不见」。
+wakeAudio() {
+if (this._wakeAudio !== undefined) return this._wakeAudio;
+try {
+const rate = 8000, n = 1600;
+const buf = new ArrayBuffer(44 + n);
+const v = new DataView(buf);
+const w = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+v.setUint32(24, rate, true); v.setUint32(28, rate, true);
+v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+w(36, 'data'); v.setUint32(40, n, true);
+for (let i = 44; i < 44 + n; i++) v.setUint8(i, 128);
+const a = document.createElement('audio');
+if (typeof a.setAttribute === 'function') a.setAttribute('playsinline', '');
+a.loop = true;
+a.volume = 0.001;
+a.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+this._wakeAudio = a;
+} catch (e) { this._wakeAudio = null; }
+return this._wakeAudio;
+}
+
+// 让静音 wav 持续在跑（听不见），把音频会话固定在播放类别
+keepAudioAwake() {
+const a = this._wakeAudio;
+if (!a || typeof a.play !== 'function') return;
+try { if (!a.paused) return; } catch (e) {}
+try {
+const p = a.play();
+if (p && typeof p.catch === 'function') p.catch(() => {});
+} catch (e) {}
+}
+
 // 用手指势里的一次静音发音把语音引擎「解锁」：iOS 上不做这一步，
 // 非手势触发的发音（自动念、定时重试）会全部被系统静默丢弃
 unlockSpeech() {
 if (this._speechUnlocked) return;
 this._speechUnlocked = true;
+this.keepAudioAwake();
 try {
 const synth = window.speechSynthesis;
 if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
@@ -2477,6 +2515,8 @@ box.innerHTML = '<span style="color:#c0392b;">这台设备的系统里没有英�
     const synth = window.speechSynthesis;
     if (!synth) { push('✘ 这台浏览器没有 speechSynthesis，网页内无法发音'); return; }
     push('引擎：speaking=' + synth.speaking + ' pending=' + synth.pending + ' paused=' + synth.paused);
+    const wa = this.wakeAudio();
+    push('唤醒音频：' + (wa ? ((() => { try { return wa.paused ? '已创建·暂停' : '播放中'; } catch (e) { return '已创建'; } })()) : '不可用'));
     const vs = this.availableVoices();
     push('语音 ' + vs.length + ' 个：' + (vs.length ? vs.map(v => (v.lang || '?') + '/' + (v.name || '?') + (v.localService === false ? '(未下载)' : '')).join('、') : '（空）'));
     const want = this.settings.voiceLang || 'en-US';
@@ -2540,6 +2580,7 @@ this.toast('本机没有「' + (wantLang === 'en-gb' ? '英式' : '美式') + '�
 }
 // iOS：空闲时的 cancel() 会把刚建好的音频会话一起清掉，只有在真的在念时才打断
 if (!ios || synth.speaking || synth.pending) synth.cancel();
+if (ios) this.keepAudioAwake();
 const start = () => {
 if (this._speakToken !== token) return;
 let alive = 0;
